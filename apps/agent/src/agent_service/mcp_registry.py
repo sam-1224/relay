@@ -14,7 +14,7 @@ from typing import Any
 
 import structlog
 from mcp import ClientSession, StdioServerParameters
-from mcp.client.stdio import stdio_client
+from mcp.client.stdio import get_default_environment, stdio_client
 
 from agent_service.config import get_settings
 from agent_service.llm.types import ToolSpec
@@ -33,7 +33,10 @@ class MCPServerConfig:
     required_setting: str = ""  # settings attr that must be non-empty to enable
 
     def server_params(self) -> StdioServerParameters:
-        env = {k: v for k in self.env_keys if (v := os.environ.get(k))}
+        # Passing env REPLACES the subprocess environment — start from the
+        # SDK defaults (PATH, SystemRoot, ...) or the child can't even launch.
+        env = dict(get_default_environment())
+        env.update({k: v for k in self.env_keys if (v := os.environ.get(k))})
         settings = get_settings()
         # Settings may have loaded values from .env that aren't in os.environ.
         for key in self.env_keys:
