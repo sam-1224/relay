@@ -7,12 +7,17 @@ dependencies = [
     "alembic>=1.18.5",
     "asyncpg>=0.31.0",
     "fastapi>=0.115",
+    "google-genai>=1.10",
     "httpx>=0.28.1",
+    "langgraph>=0.4",
+    "mcp>=1.9",
+    "openai>=1.75",
     "pgvector>=0.5.0",
     "pydantic-settings>=2",
     "python-jose[cryptography]>=3.5.0",
     "redis>=5",
     "sqlalchemy[asyncio]>=2.0",
+    "sse-starlette>=2.1",
     "structlog>=26.1.0",
     "uvicorn[standard]>=0.50.2",
 ]
@@ -41,6 +46,7 @@ src = ["src", "tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "ASYNC"]
+ignore = ["B008"]  # Depends(...) in defaults is the FastAPI idiom
 
 [tool.mypy]
 python_version = "3.12"

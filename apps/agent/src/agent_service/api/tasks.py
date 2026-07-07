@@ -1,0 +1,316 @@
+"""Task endpoints (spec §6): create, stream (SSE), fetch, usage."""
+
+import asyncio
+import json
+import uuid
+from typing import Any
+
+import structlog
+from fastapi import APIRouter, Depends, Request
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sse_starlette.sse import EventSourceResponse
+
+from agent_service.agent.loop import AgentRun
+from agent_service.core.problems import ProblemException, QuotaExceededError
+from agent_service.core.quota import (
+    check_quota,
+    check_rate_limit,
+    current_period,
+    quota_for,
+    tasks_used_this_month,
+)
+from agent_service.core.security import get_current_clerk_id
+from agent_service.db.models import Task, TaskStep, UsageLedger, User
+from agent_service.db.session import get_db, get_session_factory
+from agent_service.llm.router import get_router
+from agent_service.mcp_registry import get_registry
+
+logger = structlog.get_logger()
+router = APIRouter(prefix="/v1", tags=["tasks"])
+
+# Global backpressure (spec §8): max 3 concurrent per user, 20 global.
+_global_semaphore = asyncio.Semaphore(20)
+_user_running: dict[str, int] = {}
+MAX_CONCURRENT_PER_USER = 3
+
+
+class CreateTaskRequest(BaseModel):
+    prompt: str = Field(min_length=1, max_length=8000)
+    doc_ids: list[str] | None = None
+    task_id: uuid.UUID | None = None  # client-generated for idempotency (§8)
+
+
+class CreateTaskResponse(BaseModel):
+    task_id: uuid.UUID
+
+
+async def get_or_create_user(session: AsyncSession, clerk_id: str) -> User:
+    result = await session.execute(select(User).where(User.clerk_id == clerk_id))
+    user = result.scalar_one_or_none()
+    if user is None:
+        user = User(clerk_id=clerk_id, email="", plan="free")
+        session.add(user)
+        await session.commit()
+        await session.refresh(user)
+    return user
+
+
+@router.post("/tasks", status_code=202)
+async def create_task(
+    body: CreateTaskRequest,
+    clerk_id: str = Depends(get_current_clerk_id),
+    session: AsyncSession = Depends(get_db),
+) -> CreateTaskResponse:
+    user = await get_or_create_user(session, clerk_id)
+
+    if not await check_rate_limit(clerk_id):
+        raise ProblemException(
+            status_code=429,
+            title="Rate limit exceeded",
+            detail="Max 10 tasks per minute. Slow down a little.",
+        )
+
+    allowed, used, quota = await check_quota(session, user)
+    if not allowed:
+        raise QuotaExceededError(tasks_used=used, quota=quota)
+
+    if _user_running.get(clerk_id, 0) >= MAX_CONCURRENT_PER_USER:
+        raise ProblemException(
+            status_code=429,
+            title="Too many concurrent tasks",
+            detail=f"Max {MAX_CONCURRENT_PER_USER} tasks running at once.",
+        )
+
+    # Idempotency: client may supply the UUID; re-POST returns the same task.
+    task_id = body.task_id or uuid.uuid4()
+    existing = await session.get(Task, task_id)
+    if existing is not None:
+        if existing.user_id != user.id:
+            raise ProblemException(status_code=409, title="Task ID conflict")
+        return CreateTaskResponse(task_id=task_id)
+
+    task = Task(id=task_id, user_id=user.id, prompt=body.prompt, status="queued")
+    session.add(task)
+    # Ledger row reserves quota immediately (source of truth, §5).
+    session.add(
+        UsageLedger(
+            user_id=user.id,
+            task_id=task_id,
+            tokens=0,
+            cost_usd=0.0,
+            period_month=current_period(),
+        )
+    )
+    await session.commit()
+
+    asyncio.create_task(_run_task(task_id, clerk_id, body.prompt))
+    return CreateTaskResponse(task_id=task_id)
+
+
+async def _run_task(task_id: uuid.UUID, clerk_id: str, prompt: str) -> None:
+    """Background execution; steps persist as they happen so SSE can replay."""
+    factory = get_session_factory()
+    _user_running[clerk_id] = _user_running.get(clerk_id, 0) + 1
+    try:
+        async with _global_semaphore:
+            async with factory() as session:
+                task = await session.get(Task, task_id)
+                if task is None:
+                    return
+                task.status = "running"
+                await session.commit()
+
+            registry = get_registry()
+            await registry.refresh()
+            run = AgentRun(prompt=prompt, router=get_router(), registry=registry)
+
+            import time as _time
+
+            started = _time.perf_counter()
+            async for event in run.events():
+                async with factory() as session:
+                    session.add(
+                        TaskStep(
+                            task_id=task_id,
+                            seq=event.seq,
+                            type=event.type,
+                            tool_name=event.tool_name,
+                            input=event.input,
+                            output=event.output
+                            if event.output is not None
+                            else ({"text": event.content} if event.content else None),
+                            latency_ms=event.latency_ms,
+                        )
+                    )
+                    await session.commit()
+
+            duration_ms = int((_time.perf_counter() - started) * 1000)
+            result = run.result
+            async with factory() as session:
+                task = await session.get(Task, task_id)
+                if task is None:
+                    return
+                if result is None:
+                    task.status = "failed"
+                else:
+                    task.status = result.status
+                    task.answer = result.answer
+                    task.model_used = result.model_used
+                    task.fallback_used = result.fallback_used
+                    task.total_tokens = result.total_tokens
+                    task.cost_usd = result.cost_usd
+                task.duration_ms = duration_ms
+                # Update the ledger row with real usage.
+                ledger_result = await session.execute(
+                    select(UsageLedger).where(UsageLedger.task_id == task_id)
+                )
+                ledger = ledger_result.scalar_one_or_none()
+                if ledger is not None and result is not None:
+                    ledger.tokens = result.total_tokens
+                    ledger.cost_usd = result.cost_usd
+                await session.commit()
+    except Exception:
+        logger.exception("task_run_crashed", task_id=str(task_id))
+        async with factory() as session:
+            task = await session.get(Task, task_id)
+            if task is not None:
+                task.status = "failed"
+                await session.commit()
+    finally:
+        _user_running[clerk_id] = max(0, _user_running.get(clerk_id, 1) - 1)
+
+
+def _step_to_sse(step: TaskStep) -> dict[str, Any]:
+    return {
+        "id": str(step.seq),
+        "event": step.type,
+        "data": json.dumps(
+            {
+                "seq": step.seq,
+                "type": step.type,
+                "tool_name": step.tool_name,
+                "input": step.input,
+                "output": step.output,
+                "latency_ms": step.latency_ms,
+            }
+        ),
+    }
+
+
+@router.get("/tasks/{task_id}/stream")
+async def stream_task(
+    task_id: uuid.UUID,
+    request: Request,
+    clerk_id: str = Depends(get_current_clerk_id),
+) -> EventSourceResponse:
+    """SSE stream of task steps. Supports Last-Event-ID replay (F11) by
+    polling task_steps — steps are persisted as they happen."""
+    factory = get_session_factory()
+
+    async with factory() as session:
+        user = await get_or_create_user(session, clerk_id)
+        task = await session.get(Task, task_id)
+        if task is None or task.user_id != user.id:
+            raise ProblemException(status_code=404, title="Task not found")
+
+    last_id_header = request.headers.get("last-event-id")
+    start_after = int(last_id_header) if last_id_header and last_id_header.isdigit() else 0
+
+    async def event_generator() -> Any:
+        last_seq = start_after
+        while True:
+            if await request.is_disconnected():
+                return
+            async with factory() as session:
+                steps_result = await session.execute(
+                    select(TaskStep)
+                    .where(TaskStep.task_id == task_id, TaskStep.seq > last_seq)
+                    .order_by(TaskStep.seq)
+                )
+                steps = list(steps_result.scalars())
+                task = await session.get(Task, task_id)
+            for step in steps:
+                last_seq = step.seq
+                yield _step_to_sse(step)
+            if task is not None and task.status in ("done", "failed", "degraded"):
+                yield {
+                    "id": str(last_seq + 1),
+                    "event": "task_complete",
+                    "data": json.dumps(
+                        {
+                            "status": task.status,
+                            "answer": task.answer,
+                            "model_used": task.model_used,
+                            "fallback_used": task.fallback_used,
+                            "cost_usd": task.cost_usd,
+                            "duration_ms": task.duration_ms,
+                        }
+                    ),
+                }
+                return
+            await asyncio.sleep(0.5)
+
+    return EventSourceResponse(event_generator(), ping=10)
+
+
+@router.get("/tasks/{task_id}")
+async def get_task(
+    task_id: uuid.UUID,
+    clerk_id: str = Depends(get_current_clerk_id),
+    session: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    user = await get_or_create_user(session, clerk_id)
+    task = await session.get(Task, task_id)
+    if task is None or task.user_id != user.id:
+        raise ProblemException(status_code=404, title="Task not found")
+    steps_result = await session.execute(
+        select(TaskStep).where(TaskStep.task_id == task_id).order_by(TaskStep.seq)
+    )
+    return {
+        "id": str(task.id),
+        "prompt": task.prompt,
+        "status": task.status,
+        "answer": task.answer,
+        "model_used": task.model_used,
+        "fallback_used": task.fallback_used,
+        "total_tokens": task.total_tokens,
+        "cost_usd": task.cost_usd,
+        "duration_ms": task.duration_ms,
+        "created_at": task.created_at.isoformat(),
+        "steps": [
+            {
+                "seq": s.seq,
+                "type": s.type,
+                "tool_name": s.tool_name,
+                "input": s.input,
+                "output": s.output,
+                "latency_ms": s.latency_ms,
+            }
+            for s in steps_result.scalars()
+        ],
+    }
+
+
+@router.get("/usage")
+async def get_usage(
+    clerk_id: str = Depends(get_current_clerk_id),
+    session: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    from sqlalchemy import func as sa_func
+
+    user = await get_or_create_user(session, clerk_id)
+    used = await tasks_used_this_month(session, user)
+    cost_result = await session.execute(
+        select(sa_func.coalesce(sa_func.sum(UsageLedger.cost_usd), 0.0)).where(
+            UsageLedger.user_id == user.id,
+            UsageLedger.period_month == current_period(),
+        )
+    )
+    return {
+        "tasks_used": used,
+        "quota": quota_for(user.plan),
+        "cost_month": float(cost_result.scalar_one()),
+        "plan": user.plan,
+    }

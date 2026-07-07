@@ -20,8 +20,8 @@ import sys
 if sys.platform == "win32":
     import uvicorn.loops.asyncio as uvicorn_asyncio_loop
 
-    uvicorn_asyncio_loop.asyncio_loop_factory = (
-        lambda use_subprocess=False: asyncio.SelectorEventLoop
+    uvicorn_asyncio_loop.asyncio_loop_factory = lambda use_subprocess=False: (
+        asyncio.SelectorEventLoop
     )
 
 import uvicorn  # noqa: E402

@@ -1,0 +1,141 @@
+/** Client for the agent service (spec §6). EventSource can't send an
+ * Authorization header, so SSE is consumed via fetch + stream parsing. */
+
+export interface StepEventData {
+  seq: number;
+  type: "thinking" | "tool_call" | "tool_result" | "answer";
+  tool_name?: string | null;
+  input?: Record<string, unknown> | null;
+  output?: Record<string, unknown> | null;
+  latency_ms?: number | null;
+}
+
+export interface TaskComplete {
+  status: "done" | "failed" | "degraded";
+  answer: string | null;
+  model_used: string | null;
+  fallback_used: boolean;
+  cost_usd: number;
+  duration_ms: number | null;
+}
+
+const AGENT_URL =
+  process.env.NEXT_PUBLIC_AGENT_SERVICE_URL ?? "http://localhost:8000";
+
+export async function createTask(
+  token: string,
+  prompt: string,
+): Promise<{ task_id: string }> {
+  const resp = await fetch(`${AGENT_URL}/v1/tasks`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ prompt }),
+  });
+  if (!resp.ok) {
+    const problem = await resp.json().catch(() => null);
+    throw new Error(
+      problem?.detail ?? problem?.title ?? `Request failed (${resp.status})`,
+    );
+  }
+  return resp.json();
+}
+
+/** Parse an SSE stream from fetch. Calls handlers per event; resolves when
+ * the task completes or the stream ends. Supports resume via lastEventId. */
+export async function streamTask(
+  token: string,
+  taskId: string,
+  handlers: {
+    onStep: (step: StepEventData) => void;
+    onComplete: (result: TaskComplete) => void;
+    onError: (message: string) => void;
+  },
+  lastEventId?: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  const headers: Record<string, string> = {
+    authorization: `Bearer ${token}`,
+    accept: "text/event-stream",
+  };
+  if (lastEventId) headers["last-event-id"] = lastEventId;
+
+  let resp: Response;
+  try {
+    resp = await fetch(`${AGENT_URL}/v1/tasks/${taskId}/stream`, {
+      headers,
+      signal,
+    });
+  } catch (err) {
+    if (signal?.aborted) return;
+    handlers.onError(err instanceof Error ? err.message : "Connection failed");
+    return;
+  }
+  if (!resp.ok || !resp.body) {
+    handlers.onError(`Stream failed (${resp.status})`);
+    return;
+  }
+
+  const reader = resp.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let eventType = "";
+  let dataLines: string[] = [];
+
+  const dispatch = () => {
+    if (!dataLines.length) return;
+    const data = dataLines.join("\n");
+    dataLines = [];
+    const type = eventType;
+    eventType = "";
+    try {
+      if (type === "task_complete") {
+        handlers.onComplete(JSON.parse(data) as TaskComplete);
+      } else if (type && type !== "ping") {
+        handlers.onStep(JSON.parse(data) as StepEventData);
+      }
+    } catch {
+      // Malformed frame — skip.
+    }
+  };
+
+  for (;;) {
+    let done: boolean, value: Uint8Array | undefined;
+    try {
+      ({ done, value } = await reader.read());
+    } catch {
+      if (!signal?.aborted) handlers.onError("Stream interrupted");
+      return;
+    }
+    if (done) return;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split("\n");
+    buffer = lines.pop() ?? "";
+    for (const raw of lines) {
+      const line = raw.replace(/\r$/, "");
+      if (line === "") {
+        dispatch();
+      } else if (line.startsWith("event:")) {
+        eventType = line.slice(6).trim();
+      } else if (line.startsWith("data:")) {
+        dataLines.push(line.slice(5).trimStart());
+      }
+      // id: lines tracked by caller via step.seq if resume is needed.
+    }
+  }
+}
+
+export async function fetchStatus(): Promise<{
+  status: "operational" | "degraded" | "outage";
+  components: Record<string, string>;
+} | null> {
+  try {
+    const resp = await fetch(`${AGENT_URL}/v1/status`, { cache: "no-store" });
+    if (!resp.ok) return null;
+    return resp.json();
+  } catch {
+    return null;
+  }
+}

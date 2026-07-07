@@ -1,16 +1,12 @@
 import { UserButton } from "@clerk/nextjs";
-import { currentUser } from "@clerk/nextjs/server";
+import WorkspaceClient, { StatusPill } from "./workspace-client";
 
-export default async function Workspace() {
-  const user = await currentUser();
-
+export default function Workspace() {
   return (
-    <div className="flex min-h-screen">
+    <div className="flex h-screen">
       {/* Slim sidebar — spec §7 screen 2 */}
-      <aside className="flex w-52 flex-col border-r border-border bg-surface p-4">
-        <span className="mb-8 text-sm font-semibold tracking-tight">
-          Relay
-        </span>
+      <aside className="flex w-52 shrink-0 flex-col border-r border-border bg-surface p-4">
+        <span className="mb-8 text-sm font-semibold tracking-tight">Relay</span>
         <nav className="flex flex-col gap-1 text-sm">
           {["Tasks", "Documents", "Usage", "Settings"].map((item) => (
             <span
@@ -21,21 +17,12 @@ export default async function Workspace() {
             </span>
           ))}
         </nav>
-        <div className="mt-auto">
+        <div className="mt-auto flex items-center justify-between">
           <UserButton />
+          <StatusPill />
         </div>
       </aside>
-
-      {/* Center conversation area — chat lands in week 2 */}
-      <main className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
-        <h1 className="text-xl font-semibold">
-          Welcome{user?.firstName ? `, ${user.firstName}` : ""}.
-        </h1>
-        <p className="max-w-md text-sm text-muted">
-          Your agent workspace is ready. Task running, document upload, and
-          the live agent timeline arrive with the agent service (week 2).
-        </p>
-      </main>
+      <WorkspaceClient />
     </div>
   );
 }

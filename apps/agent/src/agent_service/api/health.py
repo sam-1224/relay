@@ -58,8 +58,18 @@ async def _check_llm() -> ComponentState:
 
 
 async def _check_mcp() -> ComponentState:
-    # Week 2 wires the MCP registry; until then report not_configured.
-    return "not_configured"
+    from agent_service.mcp_registry import get_registry
+
+    registry = get_registry()
+    if not registry.configs:
+        return "not_configured"
+    if any(registry.health.values()):
+        return "ok"
+    # Configured but nothing discovered yet (or all probes failed).
+    settings = get_settings()
+    if not settings.tavily_api_key:
+        return "not_configured"
+    return "down"
 
 
 async def _run_check(name: str, coro: Any) -> tuple[str, ComponentState]:

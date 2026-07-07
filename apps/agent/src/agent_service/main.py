@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from agent_service import __version__
 from agent_service.api.health import router as health_router
+from agent_service.api.tasks import router as tasks_router
 from agent_service.config import get_settings
 from agent_service.core.logging import configure_logging
 from agent_service.core.middleware import RequestIdMiddleware
@@ -15,8 +16,15 @@ from agent_service.core.problems import register_problem_handlers
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     configure_logging()
+    # Tool discovery at startup (spec §4); failures are non-fatal — the
+    # registry marks servers unhealthy and the agent prompt adapts (F3).
+    from agent_service.mcp_registry import get_registry
+
+    try:
+        await get_registry().refresh()
+    except Exception:
+        pass
     yield
-    # Graceful shutdown hooks (in-flight task draining) land in week 2.
 
 
 def create_app() -> FastAPI:
@@ -39,6 +47,7 @@ def create_app() -> FastAPI:
 
     register_problem_handlers(app)
     app.include_router(health_router)
+    app.include_router(tasks_router)
     return app
 
 

@@ -26,6 +26,11 @@ class Settings(BaseSettings):
 
     openai_api_key: str = ""
     google_api_key: str = ""
+    tavily_api_key: str = ""
+
+    # Agent loop caps (spec §4/F8)
+    max_iterations: int = 8
+    task_token_budget: int = 25_000
 
     # Timeout budgets (seconds) per spec §8
     llm_timeout_s: float = 60.0
