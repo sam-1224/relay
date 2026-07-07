@@ -1,0 +1,10 @@
+# Railway deploy config for apps/agent (spec §3)
+# Link: railway link, then `railway up` from repo root.
+[build]
+builder = "dockerfile"
+dockerfilePath = "apps/agent/Dockerfile"
+
+[deploy]
+healthcheckPath = "/readyz"
+healthcheckTimeout = 30
+restartPolicyType = "on_failure"

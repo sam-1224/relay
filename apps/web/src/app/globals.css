@@ -1,0 +1,65 @@
+@import "tailwindcss";
+
+/* Relay design tokens — spec §7. Dark-first, single indigo accent. */
+:root {
+  --background: #0a0a0b;
+  --surface: #141416;
+  --border: #1f1f23;
+  --foreground: #fafafa;
+  --muted: #a1a1aa;
+
+  --accent: #6366f1;
+  --accent-hover: #818cf8;
+
+  --success: #22c55e;
+  --warning: #f59e0b;
+  --danger: #ef4444;
+
+  --radius: 10px;
+}
+
+.light {
+  --background: #ffffff;
+  --surface: #fafafa;
+  --border: #e4e4e7;
+  --foreground: #0a0a0b;
+  --muted: #52525b;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-surface: var(--surface);
+  --color-border: var(--border);
+  --color-foreground: var(--foreground);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-danger: var(--danger);
+  --radius-DEFAULT: var(--radius);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans), system-ui, sans-serif;
+  font-size: 14px;
+}
+
+/* Focus rings — WCAG AA keyboard nav (spec §7) */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
