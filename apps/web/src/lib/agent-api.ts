@@ -127,6 +127,57 @@ export async function streamTask(
   }
 }
 
+export interface RelayDocument {
+  id: string;
+  filename: string;
+  status: "processing" | "ready" | "failed";
+  size: number;
+  created_at: string;
+}
+
+export async function uploadDocument(
+  token: string,
+  file: File,
+): Promise<{ doc_id: string; status: string }> {
+  const form = new FormData();
+  form.append("file", file);
+  const resp = await fetch(`${AGENT_URL}/v1/documents`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}` },
+    body: form,
+  });
+  if (!resp.ok) {
+    const problem = await resp.json().catch(() => null);
+    throw new Error(
+      problem?.detail ?? problem?.title ?? `Upload failed (${resp.status})`,
+    );
+  }
+  return resp.json();
+}
+
+export async function listDocuments(token: string): Promise<RelayDocument[]> {
+  const resp = await fetch(`${AGENT_URL}/v1/documents`, {
+    headers: { authorization: `Bearer ${token}` },
+    cache: "no-store",
+  });
+  if (!resp.ok) throw new Error(`List failed (${resp.status})`);
+  return resp.json();
+}
+
+export async function retryDocument(
+  token: string,
+  docId: string,
+): Promise<void> {
+  const resp = await fetch(`${AGENT_URL}/v1/documents/${docId}/retry`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}` },
+  });
+  if (!resp.ok) {
+    const problem = await resp.json().catch(() => null);
+    throw new Error(problem?.title ?? `Retry failed (${resp.status})`);
+  }
+}
+
 export async function fetchStatus(): Promise<{
   status: "operational" | "degraded" | "outage";
   components: Record<string, string>;

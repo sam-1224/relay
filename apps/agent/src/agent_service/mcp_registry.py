@@ -31,6 +31,9 @@ class MCPServerConfig:
     args: list[str]
     env_keys: list[str] = field(default_factory=list)  # env vars to pass through
     required_setting: str = ""  # settings attr that must be non-empty to enable
+    # Tool params injected server-side from authenticated context — stripped
+    # from LLM-visible schemas so the model can never set them (§10).
+    injected_params: list[str] = field(default_factory=list)
 
     def server_params(self) -> StdioServerParameters:
         # Passing env REPLACES the subprocess environment — start from the
@@ -50,6 +53,7 @@ class MCPServerConfig:
 
 def default_server_configs() -> list[MCPServerConfig]:
     web_search_dir = REPO_ROOT / "mcp-servers" / "web-search"
+    docs_dir = REPO_ROOT / "mcp-servers" / "docs"
     return [
         MCPServerConfig(
             name="web-search",
@@ -63,7 +67,21 @@ def default_server_configs() -> list[MCPServerConfig]:
             ],
             env_keys=["TAVILY_API_KEY"],
             required_setting="tavily_api_key",
-        )
+        ),
+        MCPServerConfig(
+            name="docs",
+            command="uv",
+            args=[
+                "run",
+                "--project",
+                str(docs_dir),
+                "python",
+                str(docs_dir / "server.py"),
+            ],
+            env_keys=["DATABASE_URL", "OPENAI_API_KEY"],
+            required_setting="openai_api_key",
+            injected_params=["user_id"],
+        ),
     ]
 
 
@@ -117,16 +135,42 @@ class MCPRegistry:
                 ]
 
     def healthy_tools(self) -> list[ToolSpec]:
-        return [t.spec for t in self.tools.values() if self.health.get(t.server)]
+        """LLM-visible tool specs; injected params stripped from schemas (§10)."""
+        specs: list[ToolSpec] = []
+        for t in self.tools.values():
+            if not self.health.get(t.server):
+                continue
+            injected = self.configs[t.server].injected_params
+            spec = t.spec
+            if injected:
+                params = dict(spec.parameters)
+                properties = {
+                    k: v for k, v in dict(params.get("properties", {})).items() if k not in injected
+                }
+                required = [r for r in params.get("required", []) if r not in injected]
+                params["properties"] = properties
+                params["required"] = required
+                spec = ToolSpec(name=spec.name, description=spec.description, parameters=params)
+            specs.append(spec)
+        return specs
 
     def unhealthy_servers(self) -> list[str]:
         return [name for name, ok in self.health.items() if not ok]
 
-    async def call_tool(self, tool_name: str, arguments: dict[str, Any]) -> str:
+    async def call_tool(
+        self, tool_name: str, arguments: dict[str, Any], context: dict[str, Any] | None = None
+    ) -> str:
+        """context supplies injected params (e.g. user_id) from the
+        authenticated task — always overrides anything the LLM sent."""
         tool = self.tools.get(tool_name)
         if tool is None:
             raise ValueError(f"Unknown tool: {tool_name}")
         config = self.configs[tool.server]
+        for param in config.injected_params:
+            value = (context or {}).get(param)
+            if value is None:
+                raise ValueError(f"Missing injected param {param} for tool {tool_name}")
+            arguments[param] = value
         settings = get_settings()
 
         async def _call() -> str:

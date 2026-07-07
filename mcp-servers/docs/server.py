@@ -1,43 +1,145 @@
-"""Relay docs MCP server — document tools over FastMCP.
+"""Relay docs MCP server — semantic search over the user's documents.
 
-Week 1: skeleton with tool signatures. Week 3 wires parsing (pypdf),
-chunking (~800 tokens, 15% overlap), embeddings (text-embedding-3-small),
-and pgvector semantic search per spec §4 flow 2.
+Tools query pgvector directly (same Postgres as the agent service).
+Every tool takes user_id; the agent service injects it server-side from the
+authenticated task context — the LLM never controls it (spec §10).
+
+Env: DATABASE_URL (postgres:// form), OPENAI_API_KEY.
 """
 
+import asyncio
+import json
+import os
+import sys
+
+import asyncpg
 from fastmcp import FastMCP
+
+if sys.platform == "win32":
+    asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
 mcp = FastMCP(
     "relay-docs",
     instructions=(
-        "Tools for reading and semantically searching the user's uploaded "
-        "documents. Results include chunk IDs suitable for citation."
+        "Semantic search over the user's uploaded documents. Cite the "
+        "chunk_id of every chunk used in an answer."
     ),
 )
 
+EMBEDDING_MODEL = "text-embedding-3-small"
+
+
+def _dsn() -> str:
+    url = os.environ.get("DATABASE_URL", "")
+    # SQLAlchemy-style prefix → plain asyncpg DSN.
+    return url.replace("postgresql+asyncpg://", "postgresql://", 1)
+
+
+async def _connect() -> asyncpg.Connection:
+    return await asyncpg.connect(_dsn(), statement_cache_size=0, timeout=10)
+
+
+async def _embed_query(query: str) -> list[float]:
+    from openai import AsyncOpenAI
+
+    client = AsyncOpenAI(api_key=os.environ.get("OPENAI_API_KEY", ""), timeout=30.0)
+    resp = await client.embeddings.create(model=EMBEDDING_MODEL, input=[query])
+    return resp.data[0].embedding
+
 
 @mcp.tool
-def list_documents(user_id: str) -> list[dict[str, str]]:
+async def list_documents(user_id: str) -> list[dict[str, str]]:
     """List the user's uploaded documents with status."""
-    # Week 3: query Postgres documents table scoped to user_id.
-    return []
+    conn = await _connect()
+    try:
+        rows = await conn.fetch(
+            """
+            SELECT d.id, d.filename, d.status, d.created_at
+            FROM documents d JOIN users u ON u.id = d.user_id
+            WHERE u.id = $1::uuid
+            ORDER BY d.created_at DESC
+            """,
+            user_id,
+        )
+        return [
+            {
+                "doc_id": str(r["id"]),
+                "filename": r["filename"],
+                "status": r["status"],
+                "created_at": r["created_at"].isoformat(),
+            }
+            for r in rows
+        ]
+    finally:
+        await conn.close()
 
 
 @mcp.tool
-def search_documents(user_id: str, query: str, top_k: int = 5) -> list[dict[str, str]]:
-    """Semantic search over the user's document chunks.
+async def search_documents(user_id: str, query: str, top_k: int = 5) -> list[dict[str, str]]:
+    """Semantic search over the user's ready documents.
 
-    Returns chunks with `chunk_id`, `document`, and `content` — cite chunk_id.
+    Returns chunks with chunk_id, document filename, and content.
+    REQUIRED: in your final answer, cite every chunk you used inline as
+    [chunk:<chunk_id>] immediately after the claim it supports.
     """
-    # Week 3: embed query, pgvector cosine search scoped to user_id.
-    return []
+    top_k = max(1, min(top_k, 10))
+    embedding = await _embed_query(query)
+    vector_literal = json.dumps(embedding)
+    conn = await _connect()
+    try:
+        rows = await conn.fetch(
+            """
+            SELECT c.id AS chunk_id, d.filename, c.chunk_index, c.content,
+                   1 - (c.embedding <=> $2::vector) AS similarity
+            FROM doc_chunks c
+            JOIN documents d ON d.id = c.document_id
+            WHERE d.user_id = $1::uuid AND d.status = 'ready'
+              AND c.embedding IS NOT NULL
+            ORDER BY c.embedding <=> $2::vector
+            LIMIT $3
+            """,
+            user_id,
+            vector_literal,
+            top_k,
+        )
+        return [
+            {
+                "chunk_id": str(r["chunk_id"]),
+                "document": r["filename"],
+                "chunk_index": str(r["chunk_index"]),
+                "similarity": f"{r['similarity']:.3f}",
+                "content": r["content"][:2000],
+            }
+            for r in rows
+        ]
+    finally:
+        await conn.close()
 
 
 @mcp.tool
-def get_chunk(user_id: str, chunk_id: str) -> dict[str, str]:
-    """Fetch a single chunk by ID for citation verification."""
-    # Week 3: SELECT by chunk id, enforce user scoping.
-    return {"chunk_id": chunk_id, "content": ""}
+async def get_chunk(user_id: str, chunk_id: str) -> dict[str, str]:
+    """Fetch one chunk by ID (for citation verification / more context)."""
+    conn = await _connect()
+    try:
+        row = await conn.fetchrow(
+            """
+            SELECT c.id, d.filename, c.chunk_index, c.content
+            FROM doc_chunks c JOIN documents d ON d.id = c.document_id
+            WHERE c.id = $1::uuid AND d.user_id = $2::uuid
+            """,
+            chunk_id,
+            user_id,
+        )
+        if row is None:
+            return {"error": "Chunk not found"}
+        return {
+            "chunk_id": str(row["id"]),
+            "document": row["filename"],
+            "chunk_index": str(row["chunk_index"]),
+            "content": row["content"],
+        }
+    finally:
+        await conn.close()
 
 
 if __name__ == "__main__":

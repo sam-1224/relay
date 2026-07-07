@@ -49,7 +49,9 @@ class Document(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     user: Mapped["User"] = relationship(back_populates="documents")
-    chunks: Mapped[list["DocChunk"]] = relationship(back_populates="document")
+    chunks: Mapped[list["DocChunk"]] = relationship(
+        back_populates="document", cascade="all, delete-orphan", passive_deletes=True
+    )
 
 
 class DocChunk(Base):
@@ -93,7 +95,12 @@ class Task(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     user: Mapped["User"] = relationship(back_populates="tasks")
-    steps: Mapped[list["TaskStep"]] = relationship(back_populates="task", order_by="TaskStep.seq")
+    steps: Mapped[list["TaskStep"]] = relationship(
+        back_populates="task",
+        order_by="TaskStep.seq",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
 
 
 class TaskStep(Base):

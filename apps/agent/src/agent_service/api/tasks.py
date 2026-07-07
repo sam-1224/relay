@@ -105,11 +105,11 @@ async def create_task(
     )
     await session.commit()
 
-    asyncio.create_task(_run_task(task_id, clerk_id, body.prompt))
+    asyncio.create_task(_run_task(task_id, clerk_id, body.prompt, str(user.id)))
     return CreateTaskResponse(task_id=task_id)
 
 
-async def _run_task(task_id: uuid.UUID, clerk_id: str, prompt: str) -> None:
+async def _run_task(task_id: uuid.UUID, clerk_id: str, prompt: str, user_id: str) -> None:
     """Background execution; steps persist as they happen so SSE can replay."""
     factory = get_session_factory()
     _user_running[clerk_id] = _user_running.get(clerk_id, 0) + 1
@@ -124,7 +124,7 @@ async def _run_task(task_id: uuid.UUID, clerk_id: str, prompt: str) -> None:
 
             registry = get_registry()
             await registry.refresh()
-            run = AgentRun(prompt=prompt, router=get_router(), registry=registry)
+            run = AgentRun(prompt=prompt, router=get_router(), registry=registry, user_id=user_id)
 
             import time as _time
 

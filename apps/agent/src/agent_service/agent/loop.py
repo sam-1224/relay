@@ -56,6 +56,7 @@ class AgentRun:
     prompt: str
     router: LLMRouter
     registry: MCPRegistry
+    user_id: str = ""  # authenticated user's DB id — injected into scoped tools
     result: RunResult | None = None
     _seq: int = field(default=0, init=False)
 
@@ -133,7 +134,11 @@ class AgentRun:
                 )
                 start = time.perf_counter()
                 try:
-                    raw = await self.registry.call_tool(tool_call.name, tool_call.arguments)
+                    raw = await self.registry.call_tool(
+                        tool_call.name,
+                        tool_call.arguments,
+                        context={"user_id": self.user_id},
+                    )
                     output_text = raw
                     ok = True
                 except Exception as exc:
