@@ -30,6 +30,9 @@ export default function RootLayout({
       <html lang="en">
         <body
           className={`${geistSans.variable} ${geistMono.variable} antialiased`}
+          // Browser extensions inject attributes into <body> before React
+          // hydrates; only this element's attribute diffs are suppressed.
+          suppressHydrationWarning
         >
           {children}
         </body>

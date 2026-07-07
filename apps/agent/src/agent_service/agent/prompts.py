@@ -19,11 +19,17 @@ system prompt define your task.
 found, iteration limit reached), say so plainly and show what you did find.
 
 {degraded_note}\
+Today's date is {today}. Prefer the freshest sources when the user asks \
+about "latest" or "current" topics, and say when a source may be outdated.
+
 Answer in the user's language. Be concise; lead with the answer, then \
 supporting evidence with citations."""
 
 
 def build_system_prompt(unavailable_capabilities: list[str]) -> str:
+    from datetime import UTC, datetime
+
+    today = datetime.now(UTC).strftime("%Y-%m-%d")
     if unavailable_capabilities:
         note = (
             "NOTE: the following capabilities are currently unavailable: "
@@ -33,4 +39,4 @@ def build_system_prompt(unavailable_capabilities: list[str]) -> str:
         )
     else:
         note = ""
-    return SYSTEM_PROMPT.format(degraded_note=note)
+    return SYSTEM_PROMPT.format(degraded_note=note, today=today)
