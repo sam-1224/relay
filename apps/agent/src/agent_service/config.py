@@ -1,10 +1,18 @@
 from functools import lru_cache
+from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+# apps/agent/src/agent_service/config.py -> repo root is 4 parents up.
+# Resolved by file location, not cwd, so `.env` loads whether commands run
+# from the repo root or from apps/agent.
+_REPO_ROOT_ENV = Path(__file__).resolve().parents[4] / ".env"
+
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_file=_REPO_ROOT_ENV, env_file_encoding="utf-8", extra="ignore"
+    )
 
     app_name: str = "Relay"
     environment: str = "development"

@@ -41,7 +41,8 @@ pnpm install
 pnpm --filter web dev
 
 # 5. Agent service (http://localhost:8000)
-cd apps/agent && uv run uvicorn agent_service.main:app --reload
+cd apps/agent && uv run uvicorn agent_service.main:app --reload   # macOS/Linux
+cd apps/agent && uv run python run.py                             # Windows (see run.py docstring)
 ```
 
 ## Verify

@@ -22,7 +22,12 @@ def get_engine() -> AsyncEngine:
             pool_pre_ping=True,
             pool_size=5,
             max_overflow=5,
-            connect_args={"timeout": settings.db_timeout_s},
+            connect_args={
+                "timeout": settings.db_timeout_s,
+                # Neon's pooled endpoint runs PgBouncer in transaction mode,
+                # which is incompatible with asyncpg's prepared-statement cache.
+                "statement_cache_size": 0,
+            },
         )
     return _engine
 
