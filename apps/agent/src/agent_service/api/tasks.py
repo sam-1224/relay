@@ -45,6 +45,7 @@ class CreateTaskRequest(BaseModel):
     doc_ids: list[str] | None = None
     task_id: uuid.UUID | None = None  # client-generated for idempotency (§8)
     thread_id: uuid.UUID | None = None  # chat session this task belongs to
+    model: str | None = None  # optional model override (allowlisted)
 
 
 class CreateTaskResponse(BaseModel):
@@ -126,8 +127,11 @@ async def create_task(
     )
     await session.commit()
 
+    from agent_service.llm.router import SELECTABLE_MODELS
+
+    model = body.model if body.model in SELECTABLE_MODELS else None
     asyncio.create_task(
-        _run_task(task_id, clerk_id, body.prompt, str(user.id), thread_id=thread_id)
+        _run_task(task_id, clerk_id, body.prompt, str(user.id), thread_id=thread_id, model=model)
     )
     return CreateTaskResponse(task_id=task_id)
 
@@ -138,6 +142,7 @@ async def _run_task(
     prompt: str,
     user_id: str,
     thread_id: uuid.UUID | None = None,
+    model: str | None = None,
 ) -> None:
     """Background execution; steps persist as they happen so SSE can replay."""
     factory = get_session_factory()
@@ -176,7 +181,7 @@ async def _run_task(
 
             run = AgentRun(
                 prompt=prompt,
-                router=get_router(),
+                router=get_router(model),
                 registry=registry,
                 user_id=user_id,
                 history=history,

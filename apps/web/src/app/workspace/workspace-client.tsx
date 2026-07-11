@@ -15,6 +15,7 @@ import {
   fetchStatus,
   getThreadTasks,
   streamTask,
+  uploadDocument,
   type StepEventData,
   type TaskComplete,
 } from "@/lib/agent-api";
@@ -37,6 +38,13 @@ const SUGGESTIONS = [
   { icon: "📄", text: "Summarize my uploaded documents" },
   { icon: "🐙", text: "What is the fastapi/fastapi repo about?" },
 ];
+
+const MODELS = [
+  { value: "auto", label: "Auto" },
+  { value: "gpt-4o", label: "GPT-4o" },
+  { value: "gpt-4o-mini", label: "GPT-4o mini" },
+  { value: "gemini-2.5-flash", label: "Gemini 2.5 Flash" },
+] as const;
 
 export function StatusPill() {
   const [status, setStatus] = useState<
@@ -209,9 +217,46 @@ function WorkspaceInner() {
   const [steps, setSteps] = useState<StepEventData[]>([]);
   const [prompt, setPrompt] = useState("");
   const [running, setRunning] = useState(false);
+  const [model, setModel] = useState<string>("auto");
+  const [attachNote, setAttachNote] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const fileRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const saved = localStorage.getItem("relay:model");
+    if (saved && MODELS.some((m) => m.value === saved)) setModel(saved);
+  }, []);
+  const pickModel = useCallback((value: string) => {
+    setModel(value);
+    localStorage.setItem("relay:model", value);
+  }, []);
+
+  // Chat attach (+ button): uploads to the document library; the agent's
+  // document search picks it up once processing finishes.
+  const attach = useCallback(
+    async (files: FileList) => {
+      try {
+        const token = await getToken();
+        if (!token) return;
+        for (const file of Array.from(files)) {
+          setAttachNote(`Uploading ${file.name}…`);
+          await uploadDocument(token, file);
+        }
+        setAttachNote(
+          files.length === 1
+            ? `${files[0].name} uploaded — processing; ask about it in a moment`
+            : `${files.length} files uploaded — processing`,
+        );
+        setTimeout(() => setAttachNote(null), 6000);
+      } catch (err) {
+        setAttachNote(err instanceof Error ? err.message : "Upload failed");
+        setTimeout(() => setAttachNote(null), 6000);
+      }
+    },
+    [getToken],
+  );
 
   // Load history when the active thread changes.
   useEffect(() => {
@@ -279,7 +324,7 @@ function WorkspaceInner() {
           router.replace(`/workspace?thread=${thread.id}`, { scroll: false });
         }
 
-        const { task_id } = await createTask(token, text, activeThread);
+        const { task_id } = await createTask(token, text, activeThread, model);
         announceThreadsChanged(); // title/recency updates in the sidebar
         const controller = new AbortController();
         abortRef.current = controller;
@@ -290,8 +335,11 @@ function WorkspaceInner() {
         const MAX_RECONNECTS = 3;
         for (let attempt = 0; attempt <= MAX_RECONNECTS && !completed; attempt++) {
           let dropped = false;
+          // Clerk tokens expire in ~60 s — a reconnect after that with the
+          // original token 401s. Always fetch a fresh one per attempt.
+          const streamToken = attempt === 0 ? token : ((await getToken()) ?? token);
           await streamTask(
-            token,
+            streamToken,
             task_id,
             {
               onStep: (step) => {
@@ -337,7 +385,7 @@ function WorkspaceInner() {
         inputRef.current?.focus();
       }
     },
-    [prompt, running, getToken, threadId, router],
+    [prompt, running, getToken, threadId, router, model],
   );
 
   return (
@@ -430,37 +478,82 @@ function WorkspaceInner() {
 
         {/* input bar */}
         <div className="px-6 pb-6">
-          <form
-            className="glow relative mx-auto flex max-w-2xl items-center gap-2 rounded-2xl border border-border bg-surface p-2 shadow-xl shadow-black/25 transition-shadow focus-within:shadow-accent/10"
-            onSubmit={(e) => {
-              e.preventDefault();
-              run();
-            }}
-          >
-            <input
-              ref={inputRef}
-              value={prompt}
-              onChange={(e) => setPrompt(e.target.value)}
-              placeholder={running ? "Agent is working…" : "Ask the agent anything…"}
-              disabled={running}
-              aria-label="Task prompt"
-              className="flex-1 bg-transparent px-3 py-2 text-sm outline-none placeholder:text-faint"
-            />
-            <button
-              type="submit"
-              disabled={running || !prompt.trim()}
-              className="pressable flex h-9 w-9 items-center justify-center rounded-xl bg-accent text-white transition-all hover:bg-accent-hover disabled:opacity-40"
-              aria-label="Run task"
-            >
-              {running ? (
-                <span className="loading loading-spinner loading-xs" />
-              ) : (
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-4 w-4">
-                  <path d="M12 19V5M5 12l7-7 7 7" />
+          <div className="mx-auto max-w-2xl">
+            {attachNote ? (
+              <div className="animate-fade-in mb-2 flex items-center gap-2 rounded-xl border border-border bg-surface px-4 py-2 text-xs text-muted">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" className="h-3.5 w-3.5 shrink-0 text-accent-hover">
+                  <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66L9.41 17.4a2 2 0 0 1-2.83-2.83l8.49-8.48" />
                 </svg>
-              )}
-            </button>
-          </form>
+                {attachNote}
+              </div>
+            ) : null}
+            <form
+              className="glow relative flex items-center gap-1.5 rounded-2xl border border-border bg-surface p-2 shadow-xl shadow-black/25 transition-shadow focus-within:shadow-accent/10"
+              onSubmit={(e) => {
+                e.preventDefault();
+                run();
+              }}
+            >
+              <input
+                ref={fileRef}
+                type="file"
+                multiple
+                accept=".pdf,.md,.txt,.docx"
+                className="hidden"
+                onChange={(e) => {
+                  if (e.target.files?.length) attach(e.target.files);
+                  e.target.value = "";
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => fileRef.current?.click()}
+                title="Attach documents (pdf, md, txt, docx)"
+                aria-label="Attach documents"
+                className="pressable flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-border text-muted transition-colors hover:border-accent/40 hover:text-accent-hover"
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="h-4 w-4">
+                  <path d="M12 5v14M5 12h14" />
+                </svg>
+              </button>
+              <input
+                ref={inputRef}
+                value={prompt}
+                onChange={(e) => setPrompt(e.target.value)}
+                placeholder={running ? "Agent is working…" : "Ask the agent anything…"}
+                disabled={running}
+                aria-label="Task prompt"
+                className="min-w-0 flex-1 bg-transparent px-2 py-2 text-sm outline-none placeholder:text-faint"
+              />
+              <select
+                value={model}
+                onChange={(e) => pickModel(e.target.value)}
+                aria-label="Model"
+                title="Model"
+                className="h-9 shrink-0 cursor-pointer rounded-xl border border-border bg-surface-2 px-2 font-mono text-[10.5px] text-muted outline-none transition-colors hover:text-foreground"
+              >
+                {MODELS.map((m) => (
+                  <option key={m.value} value={m.value}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="submit"
+                disabled={running || !prompt.trim()}
+                className="pressable flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent text-white transition-all hover:bg-accent-hover disabled:opacity-40"
+                aria-label="Run task"
+              >
+                {running ? (
+                  <span className="loading loading-spinner loading-xs" />
+                ) : (
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-4 w-4">
+                    <path d="M12 19V5M5 12l7-7 7 7" />
+                  </svg>
+                )}
+              </button>
+            </form>
+          </div>
         </div>
       </main>
 

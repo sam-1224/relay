@@ -3,6 +3,7 @@
 import { useAuth } from "@clerk/nextjs";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  deleteDocument,
   listDocuments,
   retryDocument,
   uploadDocument,
@@ -94,6 +95,22 @@ export default function DocumentsClient() {
         await refresh();
       } catch (err) {
         setError(err instanceof Error ? err.message : "Retry failed");
+      }
+    },
+    [getToken, refresh],
+  );
+
+  const remove = useCallback(
+    async (docId: string) => {
+      try {
+        const token = await getToken();
+        if (!token) return;
+        setDocs((prev) => prev?.filter((d) => d.id !== docId) ?? null);
+        await deleteDocument(token, docId);
+        await refresh();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Delete failed");
+        await refresh();
       }
     },
     [getToken, refresh],
@@ -191,6 +208,16 @@ export default function DocumentsClient() {
                     Retry
                   </button>
                 ) : null}
+                <button
+                  type="button"
+                  aria-label={`Delete ${doc.filename}`}
+                  onClick={() => remove(doc.id)}
+                  className="rounded-lg p-1.5 text-faint transition-colors hover:bg-danger/10 hover:text-danger"
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" className="h-4 w-4">
+                    <path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
+                  </svg>
+                </button>
               </li>
             ))}
           </ul>

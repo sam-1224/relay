@@ -90,6 +90,7 @@ export async function createTask(
   token: string,
   prompt: string,
   threadId?: string,
+  model?: string,
 ): Promise<{ task_id: string }> {
   const resp = await fetch(`${AGENT_URL}/v1/tasks`, {
     method: "POST",
@@ -97,7 +98,11 @@ export async function createTask(
       "content-type": "application/json",
       authorization: `Bearer ${token}`,
     },
-    body: JSON.stringify({ prompt, thread_id: threadId ?? null }),
+    body: JSON.stringify({
+      prompt,
+      thread_id: threadId ?? null,
+      model: model && model !== "auto" ? model : null,
+    }),
   });
   if (!resp.ok) {
     const problem = await resp.json().catch(() => null);
@@ -227,6 +232,16 @@ export async function listDocuments(token: string): Promise<RelayDocument[]> {
   });
   if (!resp.ok) throw new Error(`List failed (${resp.status})`);
   return resp.json();
+}
+
+export async function deleteDocument(token: string, docId: string): Promise<void> {
+  const resp = await fetch(`${AGENT_URL}/v1/documents/${docId}`, {
+    method: "DELETE",
+    headers: { authorization: `Bearer ${token}` },
+  });
+  if (!resp.ok && resp.status !== 404) {
+    throw new Error(`Delete failed (${resp.status})`);
+  }
 }
 
 export async function retryDocument(

@@ -61,15 +61,41 @@ class LLMRouter:
 
 _router: LLMRouter | None = None
 
+# User-selectable models (UI model switch). Key = wire value from the client.
+SELECTABLE_MODELS: dict[str, str] = {
+    "gpt-4o": "openai",
+    "gpt-4o-mini": "openai",
+    "gemini-2.5-flash": "gemini",
+}
 
-def get_router() -> LLMRouter:
-    """Default chain per spec §3: OpenAI primary → Gemini fallback."""
+
+def get_router(model: str | None = None) -> LLMRouter:
+    """Default chain per spec §3: OpenAI primary → Gemini fallback.
+
+    With `model`, that model's provider leads the chain (the rest stay as
+    fallback — breaker semantics unchanged). Unknown model → default chain.
+    """
+    from agent_service.config import get_settings
+
+    settings = get_settings()
+
+    if model and model in SELECTABLE_MODELS:
+        providers: list[Provider] = []
+        vendor = SELECTABLE_MODELS[model]
+        if vendor == "openai" and settings.openai_api_key:
+            providers.append(OpenAIProvider(model=model))
+            if settings.google_api_key:
+                providers.append(GeminiProvider())
+        elif vendor == "gemini" and settings.google_api_key:
+            providers.append(GeminiProvider(model=model))
+            if settings.openai_api_key:
+                providers.append(OpenAIProvider())
+        if providers:
+            return LLMRouter(providers)
+
     global _router
     if _router is None:
-        from agent_service.config import get_settings
-
-        settings = get_settings()
-        providers: list[Provider] = []
+        providers = []
         if settings.openai_api_key:
             providers.append(OpenAIProvider())
         if settings.google_api_key:

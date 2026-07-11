@@ -152,6 +152,21 @@ async def list_documents(
     return [_doc_json(d) for d in result.scalars()]
 
 
+@router.delete("/documents/{doc_id}", status_code=204)
+async def delete_document(
+    doc_id: uuid.UUID,
+    clerk_id: str = Depends(get_current_clerk_id),
+    session: AsyncSession = Depends(get_db),
+) -> None:
+    user = await get_or_create_user(session, clerk_id)
+    doc = await session.get(Document, doc_id)
+    if doc is None or doc.user_id != user.id:
+        raise ProblemException(status_code=404, title="Document not found")
+    _pending_files.pop(doc_id, None)
+    await session.delete(doc)  # chunks cascade
+    await session.commit()
+
+
 @router.post("/documents/{doc_id}/retry", status_code=202)
 async def retry_document(
     doc_id: uuid.UUID,
