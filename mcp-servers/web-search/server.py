@@ -30,26 +30,40 @@ async def web_search(query: str, max_results: int = 5) -> list[dict[str, str]]:
     if not api_key:
         raise RuntimeError("TAVILY_API_KEY not configured")
     max_results = max(1, min(max_results, 10))
-    async with httpx.AsyncClient(timeout=15.0) as client:
+    async with httpx.AsyncClient(timeout=20.0) as client:
         resp = await client.post(
             TAVILY_URL,
             json={
                 "api_key": api_key,
                 "query": query,
                 "max_results": max_results,
-                "search_depth": "basic",
+                # advanced: full-page extraction instead of snippet scraping —
+                # basic depth misses JS-heavy pages (schedules, scores).
+                "search_depth": "advanced",
+                # Tavily's own synthesized answer rides along as extra signal.
+                "include_answer": True,
             },
         )
         resp.raise_for_status()
         data = resp.json()
-    return [
+    results: list[dict[str, str]] = [
         {
             "title": r.get("title", ""),
             "url": r.get("url", ""),
-            "content": (r.get("content") or "")[:1500],
+            "content": (r.get("content") or "")[:2000],
         }
         for r in data.get("results", [])
     ]
+    if data.get("answer"):
+        results.insert(
+            0,
+            {
+                "title": "Search engine summary (verify against sources below)",
+                "url": "",
+                "content": str(data["answer"])[:1500],
+            },
+        )
+    return results
 
 
 if __name__ == "__main__":
