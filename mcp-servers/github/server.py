@@ -18,8 +18,9 @@ from fastmcp import FastMCP
 mcp = FastMCP(
     "relay-github",
     instructions=(
-        "Read-only tools for public GitHub repositories. Cite the html_url "
-        "of any file, issue, or repo you reference."
+        "Read-only tools for public GitHub repositories. REQUIRED: include "
+        "the html_url of every file, issue, commit, or repo you reference "
+        "in your final answer as a markdown link."
     ),
 )
 
@@ -39,7 +40,11 @@ def _headers() -> dict[str, str]:
 
 
 async def _get(path: str, params: dict[str, Any] | None = None) -> Any:
-    async with httpx.AsyncClient(timeout=15.0, headers=_headers()) as client:
+    # follow_redirects: renamed/transferred repos 301 (e.g. tiangolo/typer
+    # -> fastapi/typer); without this every tool call on them fails.
+    async with httpx.AsyncClient(
+        timeout=15.0, headers=_headers(), follow_redirects=True
+    ) as client:
         resp = await client.get(f"{API}{path}", params=params)
         resp.raise_for_status()
         return resp.json()
@@ -113,10 +118,13 @@ async def list_issues(
 ) -> list[dict[str, str]]:
     """List recent issues (state: open|closed|all). Pull requests excluded."""
     limit = max(1, min(limit, 20))
+    # The issues endpoint interleaves PRs; over-fetch so the PR filter
+    # doesn't leave an empty result on PR-heavy repos.
     data = await _get(
         f"/repos/{owner}/{repo}/issues",
-        params={"state": state, "per_page": limit, "sort": "updated"},
+        params={"state": state, "per_page": 50, "sort": "updated"},
     )
+    issues = [i for i in data if "pull_request" not in i]
     return [
         {
             "number": str(i["number"]),
@@ -125,8 +133,7 @@ async def list_issues(
             "html_url": i["html_url"],
             "updated_at": i["updated_at"],
         }
-        for i in data
-        if "pull_request" not in i
+        for i in issues[:limit]
     ]
 
 

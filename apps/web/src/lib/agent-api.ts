@@ -181,6 +181,7 @@ export async function retryDocument(
 export async function fetchStatus(): Promise<{
   status: "operational" | "degraded" | "outage";
   components: Record<string, string>;
+  capabilities?: Record<string, string>;
 } | null> {
   try {
     const resp = await fetch(`${AGENT_URL}/v1/status`, { cache: "no-store" });

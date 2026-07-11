@@ -107,9 +107,20 @@ class DiscoveredTool:
 
 class MCPRegistry:
     def __init__(self, configs: list[MCPServerConfig]) -> None:
+        from agent_service.core.breaker import CircuitBreaker
+
         self.configs = {c.name: c for c in configs}
         self.tools: dict[str, DiscoveredTool] = {}  # tool name -> tool
         self.health: dict[str, bool] = {c.name: False for c in configs}
+        # Per-server breakers (spec §8): open after repeated call failures,
+        # which also drops the server's tools from the agent's view (F3).
+        self.breakers: dict[str, CircuitBreaker] = {
+            c.name: CircuitBreaker(name=f"mcp:{c.name}") for c in configs
+        }
+
+    def _server_available(self, server: str) -> bool:
+        breaker = self.breakers.get(server)
+        return bool(self.health.get(server)) and (breaker is None or breaker.allow())
 
     async def refresh(self) -> None:
         """Discover tools from every configured server; mark health per server."""
@@ -152,7 +163,7 @@ class MCPRegistry:
         """LLM-visible tool specs; injected params stripped from schemas (§10)."""
         specs: list[ToolSpec] = []
         for t in self.tools.values():
-            if not self.health.get(t.server):
+            if not self._server_available(t.server):
                 continue
             injected = self.configs[t.server].injected_params
             spec = t.spec
@@ -169,7 +180,20 @@ class MCPRegistry:
         return specs
 
     def unhealthy_servers(self) -> list[str]:
-        return [name for name, ok in self.health.items() if not ok]
+        return [name for name in self.configs if not self._server_available(name)]
+
+    def server_states(self) -> dict[str, str]:
+        """Per-capability states for /v1/status (drives the degraded banner)."""
+        settings = get_settings()
+        states: dict[str, str] = {}
+        for name, config in self.configs.items():
+            if config.required_setting and not getattr(settings, config.required_setting, ""):
+                states[name] = "not_configured"
+            elif self._server_available(name):
+                states[name] = "ok"
+            else:
+                states[name] = "down"
+        return states
 
     async def call_tool(
         self, tool_name: str, arguments: dict[str, Any], context: dict[str, Any] | None = None
@@ -199,12 +223,24 @@ class MCPRegistry:
                             parts.append(text)
                     return "\n".join(parts)
 
-        # Per spec §8: 20 s timeout, 1 retry.
+        breaker = self.breakers.get(tool.server)
+        if breaker is not None and not breaker.allow():
+            raise RuntimeError(f"{tool.server} is temporarily unavailable (circuit open)")
+
+        # Per spec §8: 20 s timeout, 1 retry; breaker records the outcome.
         try:
-            return await asyncio.wait_for(_call(), timeout=settings.tool_timeout_s)
+            result = await asyncio.wait_for(_call(), timeout=settings.tool_timeout_s)
         except Exception:
             await asyncio.sleep(0.5)
-            return await asyncio.wait_for(_call(), timeout=settings.tool_timeout_s)
+            try:
+                result = await asyncio.wait_for(_call(), timeout=settings.tool_timeout_s)
+            except Exception:
+                if breaker is not None:
+                    breaker.record_failure()
+                raise
+        if breaker is not None:
+            breaker.record_success()
+        return result
 
 
 _registry: MCPRegistry | None = None

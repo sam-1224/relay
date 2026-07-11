@@ -49,11 +49,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await get_registry().refresh()
     except Exception:
         pass
+    from agent_service.core.retry_worker import retry_worker_loop
+
     keepalive_task = asyncio.create_task(_keepalive())
+    retry_task = asyncio.create_task(retry_worker_loop())  # F2
     yield
-    keepalive_task.cancel()
-    with suppress(asyncio.CancelledError):
-        await keepalive_task
+    for task in (keepalive_task, retry_task):
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
 
 
 def create_app() -> FastAPI:

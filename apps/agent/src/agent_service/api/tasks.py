@@ -264,7 +264,12 @@ async def stream_task(
             for step in steps:
                 last_seq = step.seq
                 yield _step_to_sse(step)
-            if task is not None and task.status in ("done", "failed", "degraded"):
+            # Terminal states — plus provider-down requeue (F2), which has an
+            # answer explaining the retry (fresh queued tasks have none yet).
+            if task is not None and (
+                task.status in ("done", "failed", "degraded")
+                or (task.status == "queued" and task.answer)
+            ):
                 yield {
                     "id": str(last_seq + 1),
                     "event": "task_complete",

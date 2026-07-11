@@ -1,0 +1,21 @@
+{
+  "pass_rate": 0.92,
+  "passed": 23,
+  "total": 25,
+  "cost_usd": 0.1746,
+  "failures": [
+    {
+      "id": "gh-004",
+      "reasons": [
+        "no URL citation in answer",
+        "judge: The answer did not provide any issue titles or GitHub links as required by the rubric."
+      ]
+    },
+    {
+      "id": "gh-005",
+      "reasons": [
+        "judge: The answer incorrectly states the license as Apache-2.0 whereas the rubic indicates the correct license is Apache-2.0. Additionally, the answer links to a plausible GitHub URL, which satisfies the citation requirement."
+      ]
+    }
+  ]
+}

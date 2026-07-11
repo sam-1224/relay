@@ -42,7 +42,7 @@ class StepEvent:
 @dataclass
 class RunResult:
     answer: str
-    status: Literal["done", "degraded", "failed"]
+    status: Literal["done", "degraded", "failed", "queued"]
     model_used: str
     fallback_used: bool
     total_tokens: int
@@ -90,11 +90,13 @@ class AgentRun:
             try:
                 routed = await self.router.chat(messages, tools)
             except AllProvidersDownError as exc:
+                # F2: task goes back to queued; the retry worker re-runs it
+                # every 2 min for up to 30 min.
                 logger.error("all_providers_down", error=str(exc))
                 self.result = RunResult(
                     answer="All AI providers are temporarily unavailable. "
-                    "Your task has been queued and will retry automatically.",
-                    status="failed",
+                    "Your task is queued and will retry automatically.",
+                    status="queued",
                     model_used="",
                     fallback_used=True,
                     total_tokens=total_tokens,

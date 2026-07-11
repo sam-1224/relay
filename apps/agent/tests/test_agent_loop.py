@@ -92,11 +92,12 @@ async def test_iteration_cap_produces_degraded_partial() -> None:
     assert events[-1].type == "answer"
 
 
-async def test_all_providers_down_fails_gracefully() -> None:
+async def test_all_providers_down_queues_for_retry() -> None:
+    """F2: providers down mid-run → task queued, retry worker re-runs it."""
     run = AgentRun(prompt="q", router=LLMRouter([]), registry=FakeRegistry())
     events = await _collect(run)
     assert events == []
-    assert run.result is not None and run.result.status == "failed"
+    assert run.result is not None and run.result.status == "queued"
     assert "unavailable" in run.result.answer
 
 

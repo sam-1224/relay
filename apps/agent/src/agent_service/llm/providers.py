@@ -30,7 +30,10 @@ class Provider(Protocol):
 class OpenAIProvider:
     name = "openai"
 
-    def __init__(self, model: str = "gpt-4o-mini") -> None:
+    # gpt-4o over -mini: eval run showed mini drops citation markers and
+    # misreads tool output (64% vs 85% gate). ~2k tokens/task ⇒ ~$0.01,
+    # still well under the $0.03/task budget (G5).
+    def __init__(self, model: str = "gpt-4o") -> None:
         self.model = model
         self._client: Any = None
 

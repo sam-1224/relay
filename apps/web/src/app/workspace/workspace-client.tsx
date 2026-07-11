@@ -15,6 +15,46 @@ type ChatEntry =
   | { kind: "assistant"; text: string; degraded?: boolean; fallback?: boolean }
   | { kind: "error"; text: string };
 
+const CAPABILITY_LABELS: Record<string, string> = {
+  "web-search": "web search",
+  docs: "document search",
+  github: "GitHub",
+};
+
+/** Degraded banner (spec §7): names the capability that's unavailable. */
+export function DegradedBanner() {
+  const [downCapabilities, setDownCapabilities] = useState<string[]>([]);
+  useEffect(() => {
+    let alive = true;
+    const poll = async () => {
+      const s = await fetchStatus();
+      if (!alive) return;
+      const caps = s?.capabilities ?? {};
+      setDownCapabilities(
+        Object.entries(caps)
+          .filter(([, state]) => state !== "ok")
+          .map(([name]) => CAPABILITY_LABELS[name] ?? name),
+      );
+    };
+    poll();
+    const id = setInterval(poll, 30_000);
+    return () => {
+      alive = false;
+      clearInterval(id);
+    };
+  }, []);
+  if (downCapabilities.length === 0) return null;
+  return (
+    <div
+      role="status"
+      className="border-b border-warning/40 bg-warning/10 px-6 py-2 text-xs"
+    >
+      {downCapabilities.join(" and ")} currently unavailable — the agent will
+      answer using its remaining capabilities.
+    </div>
+  );
+}
+
 export function StatusPill() {
   const [status, setStatus] = useState<"operational" | "degraded" | "outage" | "unknown">(
     "unknown",
@@ -113,33 +153,49 @@ export default function WorkspaceClient() {
       const controller = new AbortController();
       abortRef.current = controller;
 
-      await streamTask(
-        token,
-        task_id,
-        {
-          onStep: (step) => {
-            if (step.type === "answer") return; // answer arrives via task_complete
-            setSteps((prev) =>
-              prev.some((s) => s.seq === step.seq) ? prev : [...prev, step],
-            );
+      // F11: auto-reconnect on stream drop, resuming from the last seen
+      // step via Last-Event-ID (server replays from task_steps).
+      let lastSeq = 0;
+      let completed = false;
+      const MAX_RECONNECTS = 3;
+      for (let attempt = 0; attempt <= MAX_RECONNECTS && !completed; attempt++) {
+        let dropped = false;
+        await streamTask(
+          token,
+          task_id,
+          {
+            onStep: (step) => {
+              lastSeq = Math.max(lastSeq, step.seq);
+              if (step.type === "answer") return; // answer arrives via task_complete
+              setSteps((prev) =>
+                prev.some((s) => s.seq === step.seq) ? prev : [...prev, step],
+              );
+            },
+            onComplete: (result: TaskComplete) => {
+              completed = true;
+              setEntries((prev) => [
+                ...prev,
+                {
+                  kind: "assistant",
+                  text: result.answer ?? "(no answer)",
+                  degraded: result.status === "degraded",
+                  fallback: result.fallback_used,
+                },
+              ]);
+            },
+            onError: (message) => {
+              dropped = true;
+              if (attempt === MAX_RECONNECTS) {
+                setEntries((prev) => [...prev, { kind: "error", text: message }]);
+              }
+            },
           },
-          onComplete: (result: TaskComplete) => {
-            setEntries((prev) => [
-              ...prev,
-              {
-                kind: "assistant",
-                text: result.answer ?? "(no answer)",
-                degraded: result.status === "degraded",
-                fallback: result.fallback_used,
-              },
-            ]);
-          },
-          onError: (message) =>
-            setEntries((prev) => [...prev, { kind: "error", text: message }]),
-        },
-        undefined,
-        controller.signal,
-      );
+          attempt > 0 ? String(lastSeq) : undefined,
+          controller.signal,
+        );
+        if (!dropped || controller.signal.aborted) break;
+        await new Promise((resolve) => setTimeout(resolve, 1000 * (attempt + 1)));
+      }
     } catch (err) {
       setEntries((prev) => [
         ...prev,

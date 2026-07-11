@@ -116,11 +116,15 @@ async def readyz(response: Response) -> dict[str, Any]:
 
 @router.get("/v1/status")
 async def public_status() -> dict[str, Any]:
+    from agent_service.mcp_registry import get_registry
+
     components = await get_component_map()
+    # Per-capability MCP states (drives the "web search unavailable" banner).
+    capabilities = get_registry().server_states()
     if all(v == "ok" for v in components.values()):
         overall = "operational"
     elif components["database"] != "ok":
         overall = "outage"
     else:
         overall = "degraded"
-    return {"status": overall, "components": components}
+    return {"status": overall, "components": components, "capabilities": capabilities}
