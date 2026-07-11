@@ -35,6 +35,10 @@ _global_semaphore = asyncio.Semaphore(20)
 _user_running: dict[str, int] = {}
 MAX_CONCURRENT_PER_USER = 3
 
+# Conversation memory: prior turns injected into each run.
+HISTORY_TURNS = 3
+HISTORY_ANSWER_CHARS = 1500
+
 
 class CreateTaskRequest(BaseModel):
     prompt: str = Field(min_length=1, max_length=8000)
@@ -124,7 +128,33 @@ async def _run_task(task_id: uuid.UUID, clerk_id: str, prompt: str, user_id: str
 
             registry = get_registry()
             await registry.refresh()
-            run = AgentRun(prompt=prompt, router=get_router(), registry=registry, user_id=user_id)
+
+            # Conversation context: last few completed tasks, oldest first,
+            # so follow-ups like "refine it" resolve (answers trimmed).
+            async with factory() as session:
+                history_result = await session.execute(
+                    select(Task)
+                    .where(
+                        Task.user_id == uuid.UUID(user_id),
+                        Task.id != task_id,
+                        Task.status.in_(("done", "degraded")),
+                        Task.answer.is_not(None),
+                    )
+                    .order_by(Task.created_at.desc())
+                    .limit(HISTORY_TURNS)
+                )
+                history = [
+                    (t.prompt, (t.answer or "")[:HISTORY_ANSWER_CHARS])
+                    for t in reversed(list(history_result.scalars()))
+                ]
+
+            run = AgentRun(
+                prompt=prompt,
+                router=get_router(),
+                registry=registry,
+                user_id=user_id,
+                history=history,
+            )
 
             import time as _time
 

@@ -98,3 +98,20 @@ async def test_all_providers_down_fails_gracefully() -> None:
     assert events == []
     assert run.result is not None and run.result.status == "failed"
     assert "unavailable" in run.result.answer
+
+
+async def test_history_injected_as_prior_turns() -> None:
+    provider = ScriptedProvider([Message(role="assistant", content="refined.")])
+    run = AgentRun(
+        prompt="refine it",
+        router=LLMRouter([provider]),
+        registry=FakeRegistry(),
+        history=[("summarize my cv", "Your CV says X.")],
+    )
+    await _collect(run)
+    sent = provider.calls[0]
+    roles = [m.role for m in sent]
+    assert roles == ["system", "user", "assistant", "user"]
+    assert sent[1].content == "summarize my cv"
+    assert sent[2].content == "Your CV says X."
+    assert sent[3].content == "refine it"

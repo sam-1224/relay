@@ -57,6 +57,9 @@ class AgentRun:
     router: LLMRouter
     registry: MCPRegistry
     user_id: str = ""  # authenticated user's DB id — injected into scoped tools
+    # Prior (prompt, answer) turns, oldest first — gives follow-ups like
+    # "refine it" something to refer to. Kept short; answers pre-trimmed.
+    history: list[tuple[str, str]] = field(default_factory=list)
     result: RunResult | None = None
     _seq: int = field(default=0, init=False)
 
@@ -71,10 +74,11 @@ class AgentRun:
         tools = self.registry.healthy_tools()
         unavailable = self.registry.unhealthy_servers()
 
-        messages: list[Message] = [
-            Message(role="system", content=build_system_prompt(unavailable)),
-            Message(role="user", content=self.prompt),
-        ]
+        messages: list[Message] = [Message(role="system", content=build_system_prompt(unavailable))]
+        for prev_prompt, prev_answer in self.history:
+            messages.append(Message(role="user", content=prev_prompt))
+            messages.append(Message(role="assistant", content=prev_answer))
+        messages.append(Message(role="user", content=self.prompt))
 
         total_tokens = 0
         total_cost = 0.0
