@@ -10,6 +10,7 @@ from agent_service import __version__
 from agent_service.api.documents import router as documents_router
 from agent_service.api.health import router as health_router
 from agent_service.api.tasks import router as tasks_router
+from agent_service.api.threads import router as threads_router
 from agent_service.config import get_settings
 from agent_service.core.logging import configure_logging
 from agent_service.core.middleware import RequestIdMiddleware
@@ -82,6 +83,7 @@ def create_app() -> FastAPI:
     app.include_router(health_router)
     app.include_router(tasks_router)
     app.include_router(documents_router)
+    app.include_router(threads_router)
     return app
 
 

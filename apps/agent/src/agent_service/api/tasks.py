@@ -44,6 +44,7 @@ class CreateTaskRequest(BaseModel):
     prompt: str = Field(min_length=1, max_length=8000)
     doc_ids: list[str] | None = None
     task_id: uuid.UUID | None = None  # client-generated for idempotency (§8)
+    thread_id: uuid.UUID | None = None  # chat session this task belongs to
 
 
 class CreateTaskResponse(BaseModel):
@@ -95,7 +96,23 @@ async def create_task(
             raise ProblemException(status_code=409, title="Task ID conflict")
         return CreateTaskResponse(task_id=task_id)
 
-    task = Task(id=task_id, user_id=user.id, prompt=body.prompt, status="queued")
+    # Thread handling: verify ownership, bump recency, auto-title on first task.
+    thread_id = body.thread_id
+    if thread_id is not None:
+        from datetime import UTC, datetime
+
+        from agent_service.db.models import Thread
+
+        thread = await session.get(Thread, thread_id)
+        if thread is None or thread.user_id != user.id:
+            raise ProblemException(status_code=404, title="Thread not found")
+        thread.updated_at = datetime.now(UTC)
+        if thread.title == "New chat":
+            thread.title = body.prompt[:80]
+
+    task = Task(
+        id=task_id, user_id=user.id, thread_id=thread_id, prompt=body.prompt, status="queued"
+    )
     session.add(task)
     # Ledger row reserves quota immediately (source of truth, §5).
     session.add(
@@ -109,11 +126,19 @@ async def create_task(
     )
     await session.commit()
 
-    asyncio.create_task(_run_task(task_id, clerk_id, body.prompt, str(user.id)))
+    asyncio.create_task(
+        _run_task(task_id, clerk_id, body.prompt, str(user.id), thread_id=thread_id)
+    )
     return CreateTaskResponse(task_id=task_id)
 
 
-async def _run_task(task_id: uuid.UUID, clerk_id: str, prompt: str, user_id: str) -> None:
+async def _run_task(
+    task_id: uuid.UUID,
+    clerk_id: str,
+    prompt: str,
+    user_id: str,
+    thread_id: uuid.UUID | None = None,
+) -> None:
     """Background execution; steps persist as they happen so SSE can replay."""
     factory = get_session_factory()
     _user_running[clerk_id] = _user_running.get(clerk_id, 0) + 1
@@ -129,19 +154,20 @@ async def _run_task(task_id: uuid.UUID, clerk_id: str, prompt: str, user_id: str
             registry = get_registry()
             await registry.refresh()
 
-            # Conversation context: last few completed tasks, oldest first,
-            # so follow-ups like "refine it" resolve (answers trimmed).
+            # Conversation context: prior completed turns, oldest first, so
+            # follow-ups like "refine it" resolve. Scoped to the thread when
+            # one exists (ChatGPT-style sessions); user-wide otherwise.
             async with factory() as session:
+                history_query = select(Task).where(
+                    Task.user_id == uuid.UUID(user_id),
+                    Task.id != task_id,
+                    Task.status.in_(("done", "degraded")),
+                    Task.answer.is_not(None),
+                )
+                if thread_id is not None:
+                    history_query = history_query.where(Task.thread_id == thread_id)
                 history_result = await session.execute(
-                    select(Task)
-                    .where(
-                        Task.user_id == uuid.UUID(user_id),
-                        Task.id != task_id,
-                        Task.status.in_(("done", "degraded")),
-                        Task.answer.is_not(None),
-                    )
-                    .order_by(Task.created_at.desc())
-                    .limit(HISTORY_TURNS)
+                    history_query.order_by(Task.created_at.desc()).limit(HISTORY_TURNS)
                 )
                 history = [
                     (t.prompt, (t.answer or "")[:HISTORY_ANSWER_CHARS])

@@ -58,7 +58,13 @@ async def retry_queued_tasks_once() -> int:
 
         logger.info("retry_worker_redispatch", task_id=str(task.id))
         asyncio.create_task(
-            _run_task(uuid.UUID(str(task.id)), clerk_id, task.prompt, str(task.user_id))
+            _run_task(
+                uuid.UUID(str(task.id)),
+                clerk_id,
+                task.prompt,
+                str(task.user_id),
+                thread_id=task.thread_id,  # keep thread-scoped context on retry
+            )
         )
         redispatched += 1
 

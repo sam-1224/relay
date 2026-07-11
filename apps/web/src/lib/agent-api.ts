@@ -22,9 +22,74 @@ export interface TaskComplete {
 const AGENT_URL =
   process.env.NEXT_PUBLIC_AGENT_SERVICE_URL ?? "http://localhost:8000";
 
+export interface Thread {
+  id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ThreadTask {
+  id: string;
+  prompt: string;
+  status: string;
+  answer: string | null;
+  fallback_used: boolean;
+  created_at: string;
+}
+
+async function authed(
+  token: string,
+  path: string,
+  init?: RequestInit,
+): Promise<Response> {
+  return fetch(`${AGENT_URL}${path}`, {
+    ...init,
+    headers: {
+      ...(init?.headers ?? {}),
+      authorization: `Bearer ${token}`,
+    },
+  });
+}
+
+export async function createThread(token: string): Promise<Thread> {
+  const resp = await authed(token, "/v1/threads", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({}),
+  });
+  if (!resp.ok) throw new Error(`Could not create chat (${resp.status})`);
+  return resp.json();
+}
+
+export async function listThreads(token: string): Promise<Thread[]> {
+  const resp = await authed(token, "/v1/threads", { cache: "no-store" });
+  if (!resp.ok) throw new Error(`Could not load chats (${resp.status})`);
+  return resp.json();
+}
+
+export async function getThreadTasks(
+  token: string,
+  threadId: string,
+): Promise<ThreadTask[]> {
+  const resp = await authed(token, `/v1/threads/${threadId}/tasks`, {
+    cache: "no-store",
+  });
+  if (!resp.ok) throw new Error(`Could not load chat (${resp.status})`);
+  return resp.json();
+}
+
+export async function deleteThread(token: string, threadId: string): Promise<void> {
+  const resp = await authed(token, `/v1/threads/${threadId}`, { method: "DELETE" });
+  if (!resp.ok && resp.status !== 404) {
+    throw new Error(`Could not delete chat (${resp.status})`);
+  }
+}
+
 export async function createTask(
   token: string,
   prompt: string,
+  threadId?: string,
 ): Promise<{ task_id: string }> {
   const resp = await fetch(`${AGENT_URL}/v1/tasks`, {
     method: "POST",
@@ -32,7 +97,7 @@ export async function createTask(
       "content-type": "application/json",
       authorization: `Bearer ${token}`,
     },
-    body: JSON.stringify({ prompt }),
+    body: JSON.stringify({ prompt, thread_id: threadId ?? null }),
   });
   if (!resp.ok) {
     const problem = await resp.json().catch(() => null);

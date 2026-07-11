@@ -1,46 +1,50 @@
 @import "tailwindcss";
+@plugin "daisyui" {
+  themes: false;
+  base: false;
+}
 
-/* ─── Relay design system ───────────────────────────────────────────
-   Dark-first. Layered zinc depths, single iris accent with a violet
-   gradient reserved for hero moments. Typography carries hierarchy:
-   Bricolage Grotesque (display) / Geist (UI) / Instrument Serif
-   (italic accents) / Geist Mono (data). */
+/* ─── Relay design system v3 — "warm editorial" ─────────────────────
+   Espresso charcoal, cream type, terracotta accent. Fraunces (serif
+   display) + Geist (UI) + Geist Mono (data). daisyUI provides
+   component primitives (btn, badge, loading, tooltip); tokens below
+   drive all color. */
 
 :root {
-  --background: #09090b;
-  --surface: #0f0f12;
-  --surface-2: #141418;
-  --border: #1f1f25;
-  --border-strong: #2c2c35;
-  --foreground: #f4f4f5;
-  --muted: #9d9da8;
-  --faint: #62626e;
+  --background: #171412;
+  --surface: #1e1a17;
+  --surface-2: #26211d;
+  --border: #332d27;
+  --border-strong: #443c34;
+  --foreground: #f3ede3;
+  --muted: #b0a596;
+  --faint: #766c5f;
 
-  --accent: #6e6bf5;
-  --accent-hover: #8886ff;
-  --accent-soft: rgba(110, 107, 245, 0.12);
-  --gradient-from: #6e6bf5;
-  --gradient-via: #a78bfa;
-  --gradient-to: #f0abfc;
+  --accent: #e07856;
+  --accent-hover: #ef9070;
+  --accent-soft: rgba(224, 120, 86, 0.13);
+  --gradient-from: #e07856;
+  --gradient-via: #e8a061;
+  --gradient-to: #d9b380;
 
-  --success: #34d399;
-  --warning: #fbbf24;
-  --danger: #f87171;
+  --success: #96c08a;
+  --warning: #e3b45c;
+  --danger: #e2766b;
 
-  --radius: 12px;
-  --radius-lg: 20px;
+  --radius: 14px;
+  --radius-lg: 22px;
 }
 
 .light {
-  --background: #fafafa;
+  --background: #faf6ef;
   --surface: #ffffff;
-  --surface-2: #f4f4f5;
-  --border: #e4e4e7;
-  --border-strong: #d4d4d8;
-  --foreground: #101014;
-  --muted: #52525b;
-  --faint: #a1a1aa;
-  --accent-soft: rgba(110, 107, 245, 0.08);
+  --surface-2: #f3ede3;
+  --border: #e8e0d2;
+  --border-strong: #d6cbb8;
+  --foreground: #201c18;
+  --muted: #6b6154;
+  --faint: #a89d8d;
+  --accent-soft: rgba(224, 120, 86, 0.1);
 }
 
 @theme inline {
@@ -61,9 +65,36 @@
   --radius-DEFAULT: var(--radius);
   --radius-lg: var(--radius-lg);
   --font-sans: var(--font-geist-sans);
-  --font-display: var(--font-bricolage);
-  --font-serif: var(--font-instrument);
+  --font-display: var(--font-fraunces);
+  --font-serif: var(--font-fraunces);
   --font-mono: var(--font-geist-mono);
+}
+
+/* daisyUI variable bridge — its components pick up our palette */
+:root, [data-theme] {
+  --color-base-100: var(--surface);
+  --color-base-200: var(--surface-2);
+  --color-base-300: var(--border);
+  --color-base-content: var(--foreground);
+  --color-primary: var(--accent);
+  --color-primary-content: #ffffff;
+  --color-secondary: var(--gradient-via);
+  --color-secondary-content: #201c18;
+  --color-accent: var(--gradient-to);
+  --color-accent-content: #201c18;
+  --color-neutral: var(--surface-2);
+  --color-neutral-content: var(--foreground);
+  --color-info: #8fb8d8;
+  --color-info-content: #10222f;
+  --color-success: var(--success);
+  --color-success-content: #14210f;
+  --color-warning: var(--warning);
+  --color-warning-content: #2b2007;
+  --color-error: var(--danger);
+  --color-error-content: #2d0f0c;
+  --radius-selector: 0.75rem;
+  --radius-field: 0.75rem;
+  --radius-box: 1.1rem;
 }
 
 body {
@@ -71,13 +102,13 @@ body {
   color: var(--foreground);
   font-family: var(--font-sans), system-ui, sans-serif;
   font-size: 14.5px;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.008em;
   -webkit-font-smoothing: antialiased;
 }
 
 h1, h2, h3, .font-display {
-  font-family: var(--font-display), var(--font-sans), sans-serif;
-  letter-spacing: -0.02em;
+  font-family: var(--font-display), Georgia, serif;
+  letter-spacing: -0.015em;
 }
 
 ::selection {
@@ -85,14 +116,12 @@ h1, h2, h3, .font-display {
   color: #fff;
 }
 
-/* Focus rings — WCAG AA keyboard nav */
 :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
   border-radius: 4px;
 }
 
-/* Scrollbars that match the theme */
 * {
   scrollbar-width: thin;
   scrollbar-color: var(--border-strong) transparent;
@@ -101,10 +130,10 @@ h1, h2, h3, .font-display {
 *::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 8px; }
 *::-webkit-scrollbar-track { background: transparent; }
 
-/* ─── Utility classes ─── */
+/* ─── Utilities ─── */
 
 .text-gradient {
-  background: linear-gradient(135deg, var(--gradient-from), var(--gradient-via) 55%, var(--gradient-to));
+  background: linear-gradient(120deg, var(--gradient-from), var(--gradient-via) 55%, var(--gradient-to));
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
@@ -119,7 +148,7 @@ h1, h2, h3, .font-display {
   inset: -1px;
   border-radius: inherit;
   padding: 1px;
-  background: linear-gradient(135deg, rgba(110,107,245,.5), rgba(167,139,250,.15) 40%, transparent 70%);
+  background: linear-gradient(135deg, rgba(224,120,86,.45), rgba(232,160,97,.14) 45%, transparent 70%);
   -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
   -webkit-mask-composite: xor;
   mask-composite: exclude;
@@ -127,18 +156,29 @@ h1, h2, h3, .font-display {
 }
 
 .glass {
-  background: color-mix(in srgb, var(--surface) 72%, transparent);
-  backdrop-filter: blur(14px) saturate(1.2);
-  -webkit-backdrop-filter: blur(14px) saturate(1.2);
+  background: color-mix(in srgb, var(--surface) 78%, transparent);
+  backdrop-filter: blur(14px) saturate(1.15);
+  -webkit-backdrop-filter: blur(14px) saturate(1.15);
 }
 
 .hero-grid {
   background-image:
-    linear-gradient(to right, color-mix(in srgb, var(--border) 60%, transparent) 1px, transparent 1px),
-    linear-gradient(to bottom, color-mix(in srgb, var(--border) 60%, transparent) 1px, transparent 1px);
+    linear-gradient(to right, color-mix(in srgb, var(--border) 55%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in srgb, var(--border) 55%, transparent) 1px, transparent 1px);
   background-size: 56px 56px;
   mask-image: radial-gradient(ellipse 90% 60% at 50% 0%, black 30%, transparent 75%);
   -webkit-mask-image: radial-gradient(ellipse 90% 60% at 50% 0%, black 30%, transparent 75%);
+}
+
+/* paper-grain texture for warmth */
+.grain::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  opacity: 0.028;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
 }
 
 @keyframes float-slow {
@@ -161,6 +201,27 @@ h1, h2, h3, .font-display {
 .delay-3 { animation-delay: 240ms; }
 .delay-4 { animation-delay: 320ms; }
 
+/* message entrance */
+@keyframes pop-in {
+  from { opacity: 0; transform: translateY(8px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.animate-pop-in { animation: pop-in 0.32s cubic-bezier(0.16, 1, 0.3, 1) both; }
+
+/* timeline step slide */
+@keyframes slide-in-right {
+  from { opacity: 0; transform: translateX(10px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+.animate-slide-in { animation: slide-in-right 0.3s cubic-bezier(0.16, 1, 0.3, 1) both; }
+
+/* thread list item entrance */
+@keyframes fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.animate-fade-in { animation: fade-in 0.35s ease-out both; }
+
 @keyframes pulse-dot {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.35; }
@@ -171,33 +232,39 @@ h1, h2, h3, .font-display {
   from { background-position: 200% 0; }
   to { background-position: -200% 0; }
 }
-.skeleton {
+.skeleton-warm {
   background: linear-gradient(90deg, var(--surface-2) 25%, var(--border) 50%, var(--surface-2) 75%);
   background-size: 200% 100%;
   animation: shimmer 1.8s linear infinite;
 }
 
-/* Markdown content inside chat bubbles */
-.prose-chat {
-  line-height: 1.65;
+/* interactive press */
+.pressable {
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
 }
+.pressable:active { transform: scale(0.97); }
+
+/* Markdown content inside chat bubbles */
+.prose-chat { line-height: 1.7; }
 .prose-chat p { margin: 0.5em 0; }
 .prose-chat p:first-child { margin-top: 0; }
 .prose-chat p:last-child { margin-bottom: 0; }
 .prose-chat h1, .prose-chat h2, .prose-chat h3 {
-  font-size: 0.95rem;
+  font-family: var(--font-display), Georgia, serif;
+  font-size: 1rem;
   font-weight: 600;
   margin: 0.9em 0 0.35em;
 }
 .prose-chat ul, .prose-chat ol { margin: 0.5em 0; padding-left: 1.25em; }
 .prose-chat ul { list-style: disc; }
 .prose-chat ol { list-style: decimal; }
-.prose-chat li { margin: 0.2em 0; }
+.prose-chat li { margin: 0.22em 0; }
 .prose-chat a {
   color: var(--accent-hover);
   text-decoration: underline;
   text-decoration-color: color-mix(in srgb, var(--accent) 40%, transparent);
   text-underline-offset: 3px;
+  transition: text-decoration-color 0.15s ease;
 }
 .prose-chat a:hover { text-decoration-color: var(--accent-hover); }
 .prose-chat code {
@@ -205,11 +272,11 @@ h1, h2, h3, .font-display {
   font-size: 0.85em;
   background: var(--surface-2);
   border: 1px solid var(--border);
-  border-radius: 5px;
+  border-radius: 6px;
   padding: 0.1em 0.35em;
 }
 .prose-chat pre {
-  background: var(--surface-2);
+  background: var(--background);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 0.9em 1em;
@@ -218,15 +285,16 @@ h1, h2, h3, .font-display {
 }
 .prose-chat pre code { background: none; border: none; padding: 0; }
 .prose-chat blockquote {
-  border-left: 2px solid var(--border-strong);
+  border-left: 2px solid var(--accent);
   padding-left: 0.9em;
   color: var(--muted);
   margin: 0.6em 0;
+  font-style: italic;
 }
 .prose-chat table { border-collapse: collapse; margin: 0.6em 0; width: 100%; font-size: 0.9em; }
 .prose-chat th, .prose-chat td {
   border: 1px solid var(--border);
-  padding: 0.35em 0.6em;
+  padding: 0.4em 0.65em;
   text-align: left;
 }
 .prose-chat th { background: var(--surface-2); font-weight: 600; }
