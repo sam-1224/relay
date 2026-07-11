@@ -5,8 +5,8 @@ import { StatusPill } from "./workspace-client";
 const NAV = [
   { label: "Tasks", href: "/workspace" },
   { label: "Documents", href: "/workspace/documents" },
-  { label: "Usage", href: "/workspace" }, // week 4: usage dashboard
-  { label: "Settings", href: "/workspace" }, // week 4+
+  { label: "Usage", href: "/workspace/usage" },
+  { label: "Billing", href: "/workspace/billing" },
 ] as const;
 
 export function Sidebar({ active }: { active: string }) {

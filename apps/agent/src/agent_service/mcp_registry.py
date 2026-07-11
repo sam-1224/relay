@@ -54,7 +54,21 @@ class MCPServerConfig:
 def default_server_configs() -> list[MCPServerConfig]:
     web_search_dir = REPO_ROOT / "mcp-servers" / "web-search"
     docs_dir = REPO_ROOT / "mcp-servers" / "docs"
+    github_dir = REPO_ROOT / "mcp-servers" / "github"
     return [
+        MCPServerConfig(
+            name="github",
+            command="uv",
+            args=[
+                "run",
+                "--project",
+                str(github_dir),
+                "python",
+                str(github_dir / "server.py"),
+            ],
+            env_keys=["GITHUB_TOKEN"],
+            # No required_setting: public repos work without a token.
+        ),
         MCPServerConfig(
             name="web-search",
             command="uv",

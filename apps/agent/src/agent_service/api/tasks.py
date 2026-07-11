@@ -344,3 +344,74 @@ async def get_usage(
         "cost_month": float(cost_result.scalar_one()),
         "plan": user.plan,
     }
+
+
+@router.get("/usage/details")
+async def get_usage_details(
+    clerk_id: str = Depends(get_current_clerk_id),
+    session: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    """Dashboard data (spec §7 screen 4): 30-day daily aggregates + recent tasks."""
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import case
+    from sqlalchemy import func as sa_func
+
+    user = await get_or_create_user(session, clerk_id)
+    since = datetime.now(UTC) - timedelta(days=30)
+
+    day = sa_func.date_trunc("day", Task.created_at)
+    daily_result = await session.execute(
+        select(
+            day.label("day"),
+            sa_func.count().label("tasks"),
+            sa_func.coalesce(sa_func.sum(Task.cost_usd), 0.0).label("cost"),
+            sa_func.coalesce(sa_func.avg(Task.duration_ms), 0.0).label("avg_ms"),
+            sa_func.sum(case((Task.status == "done", 1), else_=0)).label("done"),
+        )
+        .where(Task.user_id == user.id, Task.created_at >= since)
+        .group_by(day)
+        .order_by(day)
+    )
+    daily = [
+        {
+            "day": row.day.strftime("%Y-%m-%d"),
+            "tasks": int(row.tasks),
+            "cost_usd": float(row.cost),
+            "avg_latency_ms": int(row.avg_ms),
+            "done": int(row.done or 0),
+        }
+        for row in daily_result
+    ]
+
+    recent_result = await session.execute(
+        select(Task).where(Task.user_id == user.id).order_by(Task.created_at.desc()).limit(20)
+    )
+    recent = [
+        {
+            "id": str(t.id),
+            "prompt": t.prompt[:120],
+            "status": t.status,
+            "model_used": t.model_used,
+            "fallback_used": t.fallback_used,
+            "total_tokens": t.total_tokens,
+            "cost_usd": t.cost_usd,
+            "duration_ms": t.duration_ms,
+            "created_at": t.created_at.isoformat(),
+        }
+        for t in recent_result.scalars()
+    ]
+
+    total = sum(d["tasks"] for d in daily)
+    done_total = sum(d["done"] for d in daily)
+    latencies = [d["avg_latency_ms"] for d in daily if d["avg_latency_ms"] > 0]
+    return {
+        "daily": daily,
+        "recent": recent,
+        "summary": {
+            "tasks_30d": total,
+            "cost_30d": round(sum(d["cost_usd"] for d in daily), 6),
+            "avg_latency_ms": int(sum(latencies) / len(latencies)) if latencies else 0,
+            "success_rate": round(done_total / total, 3) if total else 1.0,
+        },
+    }
