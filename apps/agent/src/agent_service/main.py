@@ -1,8 +1,10 @@
+import asyncio
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import text
 
 from agent_service import __version__
 from agent_service.api.documents import router as documents_router
@@ -12,6 +14,28 @@ from agent_service.config import get_settings
 from agent_service.core.logging import configure_logging
 from agent_service.core.middleware import RequestIdMiddleware
 from agent_service.core.problems import register_problem_handlers
+
+KEEPALIVE_INTERVAL_S = 60.0
+
+
+async def _keepalive() -> None:
+    """Ping DB + Redis every minute so cloud free-tier connections never go
+    cold — otherwise the first readyz probe after idle pays a full TLS
+    reconnect, blows its 2 s budget, and the status pill flaps to degraded."""
+    from agent_service.core.redis_client import get_redis
+    from agent_service.db.session import get_engine
+
+    while True:
+        await asyncio.sleep(KEEPALIVE_INTERVAL_S)
+        try:
+            async with get_engine().connect() as conn:
+                await conn.execute(text("SELECT 1"))
+        except Exception:
+            pass  # readyz reports it; keepalive just retries next tick
+        try:
+            await get_redis().ping()
+        except Exception:
+            pass
 
 
 @asynccontextmanager
@@ -25,7 +49,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await get_registry().refresh()
     except Exception:
         pass
+    keepalive_task = asyncio.create_task(_keepalive())
     yield
+    keepalive_task.cancel()
+    with suppress(asyncio.CancelledError):
+        await keepalive_task
 
 
 def create_app() -> FastAPI:

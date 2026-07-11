@@ -69,16 +69,11 @@ _fallback_limiter = InMemoryRateLimiter()
 
 async def check_rate_limit(clerk_id: str) -> bool:
     """Redis token bucket; falls back to in-memory on any Redis failure."""
-    import redis.asyncio as aioredis
+    from agent_service.core.redis_client import get_redis
 
-    from agent_service.config import get_settings
-
-    settings = get_settings()
     key = f"rl:{clerk_id}:{int(time.time() // 60)}"
-    client: aioredis.Redis = aioredis.from_url(
-        settings.redis_url, socket_connect_timeout=settings.redis_timeout_s
-    )
     try:
+        client = get_redis()
         count = await client.incr(key)
         if count == 1:
             await client.expire(key, 60)
@@ -86,8 +81,3 @@ async def check_rate_limit(clerk_id: str) -> bool:
     except Exception as exc:
         logger.warning("redis_rate_limit_fallback", error=str(exc))
         return _fallback_limiter.allow(clerk_id)
-    finally:
-        try:
-            await client.aclose()
-        except Exception:
-            pass

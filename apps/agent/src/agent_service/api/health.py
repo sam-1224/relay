@@ -10,7 +10,6 @@ import asyncio
 import time
 from typing import Any, Literal
 
-import redis.asyncio as aioredis
 from fastapi import APIRouter, Response
 from sqlalchemy import text
 
@@ -36,17 +35,13 @@ async def _check_db() -> ComponentState:
 
 
 async def _check_redis() -> ComponentState:
-    settings = get_settings()
-    client: aioredis.Redis = aioredis.from_url(
-        settings.redis_url, socket_connect_timeout=settings.redis_timeout_s
-    )
+    from agent_service.core.redis_client import get_redis
+
     try:
-        await client.ping()
+        await get_redis().ping()
         return "ok"
     except Exception:
         return "down"
-    finally:
-        await client.aclose()
 
 
 async def _check_llm() -> ComponentState:
