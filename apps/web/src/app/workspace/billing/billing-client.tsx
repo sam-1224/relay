@@ -62,73 +62,103 @@ function BillingInner() {
 
   const isPro = usage?.plan === "pro";
 
+  const pct = usage ? Math.min(100, (usage.tasks_used / usage.quota) * 100) : 0;
+
   return (
-    <main className="flex-1 overflow-y-auto p-8">
-      <h1 className="mb-6 text-lg font-semibold">Billing</h1>
-
-      {checkoutStatus === "success" ? (
-        <div className="mb-6 rounded-[10px] border border-success/40 bg-success/10 px-4 py-3 text-sm">
-          Payment received — your plan has been upgraded.
-        </div>
-      ) : null}
-      {checkoutStatus === "cancelled" ? (
-        <div className="mb-6 rounded-[10px] border border-warning/40 bg-warning/10 px-4 py-3 text-sm">
-          Checkout cancelled — no changes made.
-        </div>
-      ) : null}
-      {error ? (
-        <div className="mb-6 rounded-[10px] border border-danger/40 bg-danger/10 px-4 py-3 text-sm">
-          {error}
-        </div>
-      ) : null}
-
-      {usage === null ? (
-        <div className="h-40 max-w-md animate-pulse rounded-[10px] bg-border" />
-      ) : (
-        <div className="grid max-w-2xl gap-4 sm:grid-cols-2">
-          <div
-            className={`rounded-[10px] border p-6 ${!isPro ? "border-accent" : "border-border"}`}
-          >
-            <h2 className="text-sm font-semibold">Free</h2>
-            <p className="mt-1 text-2xl font-semibold">$0</p>
-            <p className="mt-2 text-xs text-muted">20 tasks / month</p>
-            {!isPro ? (
-              <p className="mt-4 text-xs text-accent">Current plan</p>
-            ) : null}
-          </div>
-          <div
-            className={`rounded-[10px] border p-6 ${isPro ? "border-accent" : "border-border"}`}
-          >
-            <h2 className="text-sm font-semibold">Pro</h2>
-            <p className="mt-1 text-2xl font-semibold">
-              $9<span className="text-sm font-normal text-muted">/mo</span>
-            </p>
-            <p className="mt-2 text-xs text-muted">500 tasks / month</p>
-            {isPro ? (
-              <p className="mt-4 text-xs text-accent">Current plan</p>
-            ) : (
-              <button
-                type="button"
-                onClick={upgrade}
-                disabled={busy}
-                className="mt-4 rounded-[10px] bg-accent px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-accent-hover disabled:opacity-50"
-              >
-                {busy ? "Redirecting…" : "Upgrade to Pro"}
-              </button>
-            )}
-          </div>
-        </div>
-      )}
-
-      {usage ? (
-        <p className="mt-6 text-xs text-muted">
-          {usage.tasks_used} of {usage.quota} tasks used this month · $
-          {usage.cost_month.toFixed(4)} compute cost
+    <main className="flex-1 overflow-y-auto px-8 py-10">
+      <div className="mx-auto max-w-3xl">
+        <h1 className="font-display text-2xl font-semibold tracking-tight">Billing</h1>
+        <p className="mt-1.5 mb-8 text-sm text-muted">
+          Plan, quota, and checkout — all in Stripe test mode.
         </p>
-      ) : null}
-      <p className="mt-2 text-xs text-muted">
-        Test mode — use card 4242 4242 4242 4242, any future expiry, any CVC.
-      </p>
+
+        {checkoutStatus === "success" ? (
+          <div className="mb-6 flex items-center gap-2.5 rounded-xl border border-success/30 bg-success/[0.07] px-4 py-3 text-sm">
+            <span className="text-success">✓</span> Payment received — your plan
+            has been upgraded.
+          </div>
+        ) : null}
+        {checkoutStatus === "cancelled" ? (
+          <div className="mb-6 rounded-xl border border-warning/30 bg-warning/[0.07] px-4 py-3 text-sm">
+            Checkout cancelled — no changes made.
+          </div>
+        ) : null}
+        {error ? (
+          <div className="mb-6 rounded-xl border border-danger/30 bg-danger/[0.07] px-4 py-3 text-sm">
+            {error}
+          </div>
+        ) : null}
+
+        {usage === null ? (
+          <div className="skeleton h-44 rounded-[20px]" />
+        ) : (
+          <>
+            {/* quota meter */}
+            <div className="mb-6 rounded-[20px] border border-border bg-surface p-6">
+              <div className="flex items-baseline justify-between">
+                <p className="font-mono text-[10px] uppercase tracking-[0.15em] text-faint">
+                  This month
+                </p>
+                <p className="font-mono text-[11px] text-muted">
+                  ${usage.cost_month.toFixed(4)} compute
+                </p>
+              </div>
+              <p className="mt-2 font-display text-3xl font-semibold tracking-tight">
+                {usage.tasks_used}
+                <span className="text-lg text-faint"> / {usage.quota} tasks</span>
+              </p>
+              <div className="mt-4 h-1.5 overflow-hidden rounded-full bg-surface-2">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-[var(--gradient-from)] to-[var(--gradient-via)] transition-all"
+                  style={{ width: `${pct}%` }}
+                />
+              </div>
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div
+                className={`rounded-[20px] border bg-surface p-7 ${!isPro ? "border-accent/40" : "border-border"}`}
+              >
+                <h2 className="font-display text-base font-semibold">Free</h2>
+                <p className="mt-3 font-display text-3xl font-semibold">$0</p>
+                <p className="mt-2 text-xs text-muted">20 tasks / month</p>
+                {!isPro ? (
+                  <p className="mt-5 flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-accent-hover">
+                    <span className="h-1 w-1 rounded-full bg-accent" /> Current plan
+                  </p>
+                ) : null}
+              </div>
+              <div
+                className={`glow relative rounded-[20px] border bg-surface p-7 ${isPro ? "border-accent/40" : "border-border"}`}
+              >
+                <h2 className="font-display text-base font-semibold">Pro</h2>
+                <p className="mt-3 font-display text-3xl font-semibold">
+                  $9<span className="text-sm font-normal text-muted">/mo</span>
+                </p>
+                <p className="mt-2 text-xs text-muted">500 tasks / month</p>
+                {isPro ? (
+                  <p className="mt-5 flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-accent-hover">
+                    <span className="h-1 w-1 rounded-full bg-accent" /> Current plan
+                  </p>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={upgrade}
+                    disabled={busy}
+                    className="mt-5 rounded-xl bg-accent px-5 py-2.5 text-sm font-medium text-white shadow-lg shadow-accent/25 transition-colors hover:bg-accent-hover disabled:opacity-50"
+                  >
+                    {busy ? "Redirecting…" : "Upgrade to Pro"}
+                  </button>
+                )}
+              </div>
+            </div>
+          </>
+        )}
+
+        <p className="mt-6 font-mono text-[11px] text-faint">
+          Test mode — card 4242 4242 4242 4242, any future expiry, any CVC.
+        </p>
+      </div>
     </main>
   );
 }

@@ -76,10 +76,14 @@ function StatCard({
   spark: number[];
 }) {
   return (
-    <div className="rounded-[10px] border border-border bg-surface p-5">
-      <p className="text-xs text-muted">{label}</p>
-      <p className="mt-1 text-2xl font-semibold">{value}</p>
-      <div className="mt-3">
+    <div className="rounded-[20px] border border-border bg-surface p-6 transition-colors hover:border-border-strong">
+      <p className="font-mono text-[10px] uppercase tracking-[0.15em] text-faint">
+        {label}
+      </p>
+      <p className="mt-2 font-display text-3xl font-semibold tracking-tight">
+        {value}
+      </p>
+      <div className="mt-4">
         <Sparkline values={spark} />
       </div>
     </div>
@@ -115,11 +119,14 @@ export default function UsageClient() {
     details?.daily.map(pick) ?? [];
 
   return (
-    <main className="flex-1 overflow-y-auto p-8">
-      <h1 className="mb-6 text-lg font-semibold">Usage</h1>
+    <main className="flex-1 overflow-y-auto px-8 py-10">
+      <h1 className="font-display text-2xl font-semibold tracking-tight">Usage</h1>
+      <p className="mt-1.5 mb-8 text-sm text-muted">
+        Last 30 days — tasks, spend, latency, reliability.
+      </p>
 
       {error ? (
-        <div className="mb-6 rounded-[10px] border border-danger/40 bg-danger/10 px-4 py-3 text-sm">
+        <div className="mb-6 rounded-xl border border-danger/30 bg-danger/[0.07] px-4 py-3 text-sm">
           {error}
         </div>
       ) : null}
@@ -127,7 +134,7 @@ export default function UsageClient() {
       {usage === null || details === null ? (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {[1, 2, 3, 4].map((i) => (
-            <div key={i} className="h-32 animate-pulse rounded-[10px] bg-border" />
+            <div key={i} className="skeleton h-36 rounded-[20px]" />
           ))}
         </div>
       ) : (
@@ -160,48 +167,53 @@ export default function UsageClient() {
             />
           </div>
 
-          <h2 className="mb-3 mt-10 text-sm font-semibold">Recent tasks</h2>
+          <h2 className="mb-4 mt-12 font-mono text-[10px] uppercase tracking-[0.18em] text-muted">
+            Recent tasks
+          </h2>
           {details.recent.length === 0 ? (
             <p className="text-sm text-muted">No tasks yet — run one from the Tasks page.</p>
           ) : (
-            <div className="overflow-x-auto rounded-[10px] border border-border">
+            <div className="overflow-x-auto rounded-[20px] border border-border bg-surface">
               <table className="w-full text-left text-xs">
-                <thead className="border-b border-border text-muted">
+                <thead className="border-b border-border font-mono text-[10px] uppercase tracking-wider text-faint">
                   <tr>
-                    <th className="px-4 py-2 font-medium">Prompt</th>
-                    <th className="px-4 py-2 font-medium">Status</th>
-                    <th className="px-4 py-2 font-medium">Model</th>
-                    <th className="px-4 py-2 font-medium">Tokens</th>
-                    <th className="px-4 py-2 font-medium">Cost</th>
-                    <th className="px-4 py-2 font-medium">Duration</th>
+                    <th className="px-5 py-3 font-medium">Prompt</th>
+                    <th className="px-5 py-3 font-medium">Status</th>
+                    <th className="px-5 py-3 font-medium">Model</th>
+                    <th className="px-5 py-3 font-medium">Tokens</th>
+                    <th className="px-5 py-3 font-medium">Cost</th>
+                    <th className="px-5 py-3 font-medium">Duration</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
                   {details.recent.map((t) => (
-                    <tr key={t.id}>
-                      <td className="max-w-xs truncate px-4 py-2">{t.prompt}</td>
-                      <td className="px-4 py-2">
+                    <tr key={t.id} className="transition-colors hover:bg-surface-2">
+                      <td className="max-w-xs truncate px-5 py-3">{t.prompt}</td>
+                      <td className="px-5 py-3">
                         <span
-                          className={
+                          className={`flex w-fit items-center gap-1.5 font-mono text-[10px] uppercase ${
                             t.status === "done"
                               ? "text-success"
                               : t.status === "failed"
                                 ? "text-danger"
                                 : "text-warning"
-                          }
+                          }`}
                         >
+                          <span className="h-1 w-1 rounded-full bg-current" />
                           {t.status}
                         </span>
                       </td>
-                      <td className="px-4 py-2 text-muted">
+                      <td className="px-5 py-3 font-mono text-[11px] text-muted">
                         {t.model_used ?? "—"}
-                        {t.fallback_used ? " (fallback)" : ""}
+                        {t.fallback_used ? " ⤷" : ""}
                       </td>
-                      <td className="px-4 py-2 text-muted">{t.total_tokens}</td>
-                      <td className="px-4 py-2 text-muted">
+                      <td className="px-5 py-3 font-mono text-[11px] text-muted">
+                        {t.total_tokens}
+                      </td>
+                      <td className="px-5 py-3 font-mono text-[11px] text-muted">
                         ${t.cost_usd.toFixed(5)}
                       </td>
-                      <td className="px-4 py-2 text-muted">
+                      <td className="px-5 py-3 font-mono text-[11px] text-muted">
                         {t.duration_ms != null
                           ? `${(t.duration_ms / 1000).toFixed(1)} s`
                           : "—"}
