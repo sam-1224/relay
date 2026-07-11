@@ -234,6 +234,18 @@ export async function listDocuments(token: string): Promise<RelayDocument[]> {
   return resp.json();
 }
 
+export async function listModels(
+  token: string,
+): Promise<{ id: string; vendor: string }[]> {
+  const resp = await fetch(`${AGENT_URL}/v1/models`, {
+    headers: { authorization: `Bearer ${token}` },
+    cache: "no-store",
+  });
+  if (!resp.ok) throw new Error(`Model list failed (${resp.status})`);
+  const data = await resp.json();
+  return data.models ?? [];
+}
+
 export async function deleteDocument(token: string, docId: string): Promise<void> {
   const resp = await fetch(`${AGENT_URL}/v1/documents/${docId}`, {
     method: "DELETE",

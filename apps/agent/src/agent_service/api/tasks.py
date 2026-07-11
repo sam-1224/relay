@@ -127,9 +127,9 @@ async def create_task(
     )
     await session.commit()
 
-    from agent_service.llm.router import SELECTABLE_MODELS
+    from agent_service.api.models import is_model_available
 
-    model = body.model if body.model in SELECTABLE_MODELS else None
+    model = body.model if body.model and await is_model_available(body.model) else None
     asyncio.create_task(
         _run_task(task_id, clerk_id, body.prompt, str(user.id), thread_id=thread_id, model=model)
     )

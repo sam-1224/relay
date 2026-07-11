@@ -14,6 +14,7 @@ import {
   createThread,
   fetchStatus,
   getThreadTasks,
+  listModels,
   streamTask,
   uploadDocument,
   type StepEventData,
@@ -39,12 +40,8 @@ const SUGGESTIONS = [
   { icon: "🐙", text: "What is the fastapi/fastapi repo about?" },
 ];
 
-const MODELS = [
-  { value: "auto", label: "Auto" },
-  { value: "gpt-4o", label: "GPT-4o" },
-  { value: "gpt-4o-mini", label: "GPT-4o mini" },
-  { value: "gemini-2.5-flash", label: "Gemini 2.5 Flash" },
-] as const;
+// Static floor for the switcher — replaced by live /v1/models when it loads.
+const FALLBACK_MODELS = ["gpt-4o", "gpt-4o-mini", "gemini-2.5-flash"];
 
 export function StatusPill() {
   const [status, setStatus] = useState<
@@ -224,10 +221,21 @@ function WorkspaceInner() {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
 
+  const [modelOptions, setModelOptions] = useState<string[]>(FALLBACK_MODELS);
   useEffect(() => {
     const saved = localStorage.getItem("relay:model");
-    if (saved && MODELS.some((m) => m.value === saved)) setModel(saved);
-  }, []);
+    if (saved) setModel(saved);
+    (async () => {
+      try {
+        const token = await getToken();
+        if (!token) return;
+        const models = await listModels(token);
+        if (models.length) setModelOptions(models.map((m) => m.id));
+      } catch {
+        // keep fallback list
+      }
+    })();
+  }, [getToken]);
   const pickModel = useCallback((value: string) => {
     setModel(value);
     localStorage.setItem("relay:model", value);
@@ -530,11 +538,12 @@ function WorkspaceInner() {
                 onChange={(e) => pickModel(e.target.value)}
                 aria-label="Model"
                 title="Model"
-                className="h-9 shrink-0 cursor-pointer rounded-xl border border-border bg-surface-2 px-2 font-mono text-[10.5px] text-muted outline-none transition-colors hover:text-foreground"
+                className="h-9 max-w-[130px] shrink-0 cursor-pointer rounded-xl border border-border bg-surface-2 px-2 font-mono text-[10.5px] text-muted outline-none transition-colors hover:text-foreground"
               >
-                {MODELS.map((m) => (
-                  <option key={m.value} value={m.value}>
-                    {m.label}
+                <option value="auto">auto</option>
+                {modelOptions.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
                   </option>
                 ))}
               </select>
