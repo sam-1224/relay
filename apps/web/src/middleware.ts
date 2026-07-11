@@ -4,7 +4,12 @@ const isProtectedRoute = createRouteMatcher(["/workspace(.*)"]);
 
 export default clerkMiddleware(async (auth, req) => {
   if (isProtectedRoute(req)) {
-    await auth.protect();
+    // Redirect straight to the in-app sign-in page. Letting Clerk bounce
+    // through its hosted accounts.dev page caused an infinite redirect
+    // loop in dev (dev-browser JWT handoff blocked by browser shields).
+    await auth.protect({
+      unauthenticatedUrl: new URL("/sign-in", req.url).toString(),
+    });
   }
 });
 
