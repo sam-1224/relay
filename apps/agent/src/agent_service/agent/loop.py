@@ -20,12 +20,12 @@ import structlog
 from agent_service.agent.prompts import build_system_prompt
 from agent_service.config import get_settings
 from agent_service.llm.router import LLMRouter
-from agent_service.llm.types import AllProvidersDownError, Message
+from agent_service.llm.types import AllProvidersDownError, Message, ToolSpec
 from agent_service.mcp_registry import MCPRegistry
 
 logger = structlog.get_logger()
 
-StepType = Literal["thinking", "tool_call", "tool_result", "answer"]
+StepType = Literal["thinking", "tool_call", "tool_result", "answer", "answer_delta"]
 
 
 @dataclass
@@ -67,6 +67,35 @@ class AgentRun:
         self._seq += 1
         return self._seq
 
+    async def _chat_streaming(
+        self, messages: list[Message], tools: list[ToolSpec]
+    ) -> AsyncIterator[Any]:
+        """Run router.chat concurrently, yielding answer_delta StepEvents as
+        tokens arrive; the final yield is the RoutedResponse itself."""
+        import asyncio
+
+        queue: asyncio.Queue[str | None] = asyncio.Queue()
+
+        async def on_delta(text: str) -> None:
+            await queue.put(text)
+
+        chat_task = asyncio.create_task(self.router.chat(messages, tools, on_delta=on_delta))
+        try:
+            while True:
+                if chat_task.done() and queue.empty():
+                    break
+                try:
+                    token = await asyncio.wait_for(queue.get(), timeout=0.1)
+                except TimeoutError:
+                    continue
+                if token:
+                    # seq 0: deltas are ephemeral — never persisted, never replayed.
+                    yield StepEvent(seq=0, type="answer_delta", content=token)
+        finally:
+            if not chat_task.done():
+                chat_task.cancel()
+        yield await chat_task
+
     async def events(self) -> AsyncIterator[StepEvent]:
         from agent_service.llm.providers import cost_usd as calc_cost
 
@@ -88,7 +117,13 @@ class AgentRun:
 
         for _ in range(settings.max_iterations):
             try:
-                routed = await self.router.chat(messages, tools)
+                routed = None
+                async for item in self._chat_streaming(messages, tools):
+                    if isinstance(item, StepEvent):
+                        yield item
+                    else:
+                        routed = item
+                assert routed is not None
             except AllProvidersDownError as exc:
                 # F2: task goes back to queued; the retry worker re-runs it
                 # every 2 min for up to 30 min.
@@ -182,7 +217,13 @@ class AgentRun:
             )
         )
         try:
-            routed = await self.router.chat(messages, [])
+            routed = None
+            async for item in self._chat_streaming(messages, []):
+                if isinstance(item, StepEvent):
+                    yield item
+                else:
+                    routed = item
+            assert routed is not None
             response = routed.response
             total_tokens += response.total_tokens
             total_cost += calc_cost(response.model, response.input_tokens, response.output_tokens)

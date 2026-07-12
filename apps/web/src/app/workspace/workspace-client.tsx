@@ -214,6 +214,7 @@ function WorkspaceInner() {
   const [steps, setSteps] = useState<StepEventData[]>([]);
   const [prompt, setPrompt] = useState("");
   const [running, setRunning] = useState(false);
+  const [streamingText, setStreamingText] = useState("");
   const [model, setModel] = useState<string>("auto");
   const [attachNote, setAttachNote] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -307,7 +308,7 @@ function WorkspaceInner() {
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [entries, steps]);
+  }, [entries, steps, streamingText]);
 
   useEffect(() => () => abortRef.current?.abort(), []);
 
@@ -318,6 +319,7 @@ function WorkspaceInner() {
       setPrompt("");
       setRunning(true);
       setSteps([]);
+      setStreamingText("");
       setEntries((prev) => [...prev, { kind: "user", text }]);
 
       try {
@@ -353,12 +355,18 @@ function WorkspaceInner() {
               onStep: (step) => {
                 lastSeq = Math.max(lastSeq, step.seq);
                 if (step.type === "answer") return;
+                if (step.type === "tool_call") {
+                  // Tool iteration started — any streamed preamble is stale.
+                  setStreamingText("");
+                }
                 setSteps((prev) =>
                   prev.some((s) => s.seq === step.seq) ? prev : [...prev, step],
                 );
               },
+              onDelta: (text) => setStreamingText((prev) => prev + text),
               onComplete: (result: TaskComplete) => {
                 completed = true;
+                setStreamingText("");
                 setEntries((prev) => [
                   ...prev,
                   {
@@ -389,6 +397,7 @@ function WorkspaceInner() {
         ]);
       } finally {
         setRunning(false);
+        setStreamingText("");
         abortRef.current = null;
         inputRef.current?.focus();
       }
@@ -470,14 +479,21 @@ function WorkspaceInner() {
             {running ? (
               <div className="animate-pop-in flex gap-3" aria-live="polite">
                 <AssistantAvatar />
-                <div className="flex items-center gap-3 rounded-2xl rounded-tl-md border border-border bg-surface px-5 py-4">
-                  <span className="loading loading-dots loading-sm text-accent" />
-                  <span className="font-mono text-[11px] text-faint">
-                    {steps.length > 0
-                      ? `${steps[steps.length - 1]?.tool_name ?? "working"}…`
-                      : "thinking…"}
-                  </span>
-                </div>
+                {streamingText ? (
+                  <div className="min-w-0 flex-1 rounded-2xl rounded-tl-md border border-border bg-surface px-5 py-4">
+                    <Markdown>{streamingText}</Markdown>
+                    <span className="pulse-dot ml-0.5 inline-block h-3.5 w-[2px] translate-y-0.5 bg-accent" aria-hidden />
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-3 rounded-2xl rounded-tl-md border border-border bg-surface px-5 py-4">
+                    <span className="loading loading-dots loading-sm text-accent" />
+                    <span className="font-mono text-[11px] text-faint">
+                      {steps.length > 0
+                        ? `${steps[steps.length - 1]?.tool_name ?? "working"}…`
+                        : "thinking…"}
+                    </span>
+                  </div>
+                )}
               </div>
             ) : null}
             <div ref={chatEndRef} />

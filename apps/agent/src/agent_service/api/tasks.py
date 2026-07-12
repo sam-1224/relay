@@ -39,6 +39,15 @@ MAX_CONCURRENT_PER_USER = 3
 HISTORY_TURNS = 3
 HISTORY_ANSWER_CHARS = 1500
 
+# Live token relay: task_id -> subscriber queues. Deltas are ephemeral —
+# never persisted; reconnects just miss them and get the final answer.
+_live_subscribers: dict[uuid.UUID, list[asyncio.Queue[str | None]]] = {}
+
+
+def _broadcast_delta(task_id: uuid.UUID, token: str | None) -> None:
+    for queue in _live_subscribers.get(task_id, []):
+        queue.put_nowait(token)
+
 
 class CreateTaskRequest(BaseModel):
     prompt: str = Field(min_length=1, max_length=8000)
@@ -191,6 +200,9 @@ async def _run_task(
 
             started = _time.perf_counter()
             async for event in run.events():
+                if event.type == "answer_delta":
+                    _broadcast_delta(task_id, event.content)
+                    continue
                 async with factory() as session:
                     session.add(
                         TaskStep(
@@ -279,44 +291,69 @@ async def stream_task(
     last_id_header = request.headers.get("last-event-id")
     start_after = int(last_id_header) if last_id_header and last_id_header.isdigit() else 0
 
+    # Subscribe to live token deltas for the duration of this stream.
+    delta_queue: asyncio.Queue[str | None] = asyncio.Queue()
+    _live_subscribers.setdefault(task_id, []).append(delta_queue)
+
+    def _unsubscribe() -> None:
+        subscribers = _live_subscribers.get(task_id, [])
+        if delta_queue in subscribers:
+            subscribers.remove(delta_queue)
+        if not subscribers:
+            _live_subscribers.pop(task_id, None)
+
     async def event_generator() -> Any:
         last_seq = start_after
-        while True:
-            if await request.is_disconnected():
-                return
-            async with factory() as session:
-                steps_result = await session.execute(
-                    select(TaskStep)
-                    .where(TaskStep.task_id == task_id, TaskStep.seq > last_seq)
-                    .order_by(TaskStep.seq)
-                )
-                steps = list(steps_result.scalars())
-                task = await session.get(Task, task_id)
-            for step in steps:
-                last_seq = step.seq
-                yield _step_to_sse(step)
-            # Terminal states — plus provider-down requeue (F2), which has an
-            # answer explaining the retry (fresh queued tasks have none yet).
-            if task is not None and (
-                task.status in ("done", "failed", "degraded")
-                or (task.status == "queued" and task.answer)
-            ):
-                yield {
-                    "id": str(last_seq + 1),
-                    "event": "task_complete",
-                    "data": json.dumps(
-                        {
-                            "status": task.status,
-                            "answer": task.answer,
-                            "model_used": task.model_used,
-                            "fallback_used": task.fallback_used,
-                            "cost_usd": task.cost_usd,
-                            "duration_ms": task.duration_ms,
-                        }
-                    ),
-                }
-                return
-            await asyncio.sleep(0.5)
+        try:
+            while True:
+                if await request.is_disconnected():
+                    return
+                # Flush any live tokens first — smooth typing beats polling lag.
+                while not delta_queue.empty():
+                    token = delta_queue.get_nowait()
+                    if token:
+                        yield {"event": "answer_delta", "data": json.dumps({"text": token})}
+                async with factory() as session:
+                    steps_result = await session.execute(
+                        select(TaskStep)
+                        .where(TaskStep.task_id == task_id, TaskStep.seq > last_seq)
+                        .order_by(TaskStep.seq)
+                    )
+                    steps = list(steps_result.scalars())
+                    task = await session.get(Task, task_id)
+                for step in steps:
+                    last_seq = step.seq
+                    yield _step_to_sse(step)
+                # Terminal states — plus provider-down requeue (F2), which has
+                # an answer explaining the retry (fresh queued tasks have none).
+                if task is not None and (
+                    task.status in ("done", "failed", "degraded")
+                    or (task.status == "queued" and task.answer)
+                ):
+                    yield {
+                        "id": str(last_seq + 1),
+                        "event": "task_complete",
+                        "data": json.dumps(
+                            {
+                                "status": task.status,
+                                "answer": task.answer,
+                                "model_used": task.model_used,
+                                "fallback_used": task.fallback_used,
+                                "cost_usd": task.cost_usd,
+                                "duration_ms": task.duration_ms,
+                            }
+                        ),
+                    }
+                    return
+                # Short poll, woken early by any live token.
+                try:
+                    token = await asyncio.wait_for(delta_queue.get(), timeout=0.4)
+                    if token:
+                        yield {"event": "answer_delta", "data": json.dumps({"text": token})}
+                except TimeoutError:
+                    pass
+        finally:
+            _unsubscribe()
 
     return EventSourceResponse(event_generator(), ping=10)
 

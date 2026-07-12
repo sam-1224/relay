@@ -1,6 +1,7 @@
 """LLM router: fallback chain with per-provider circuit breakers (F1/F2)."""
 
 from dataclasses import dataclass
+from typing import Any
 
 import structlog
 
@@ -37,7 +38,14 @@ class LLMRouter:
     def any_available(self) -> bool:
         return any(self._breaker(p.name).allow() for p in self.providers)
 
-    async def chat(self, messages: list[Message], tools: list[ToolSpec]) -> RoutedResponse:
+    async def chat(
+        self,
+        messages: list[Message],
+        tools: list[ToolSpec],
+        on_delta: Any = None,
+    ) -> RoutedResponse:
+        import inspect
+
         errors: list[str] = []
         for idx, provider in enumerate(self.providers):
             breaker = self._breaker(provider.name)
@@ -45,7 +53,15 @@ class LLMRouter:
                 errors.append(f"{provider.name}: breaker open")
                 continue
             try:
-                response = await provider.chat(messages, tools)
+                # Streaming callback only for providers that support it —
+                # signature check keeps simple test doubles working.
+                if (
+                    on_delta is not None
+                    and "on_delta" in inspect.signature(provider.chat).parameters
+                ):
+                    response = await provider.chat(messages, tools, on_delta=on_delta)
+                else:
+                    response = await provider.chat(messages, tools)
                 breaker.record_success()
                 return RoutedResponse(
                     response=response,

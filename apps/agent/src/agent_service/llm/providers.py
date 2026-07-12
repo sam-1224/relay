@@ -2,6 +2,7 @@
 
 import json
 import uuid
+from collections.abc import Awaitable, Callable
 from typing import Any, Protocol
 
 from agent_service.config import get_settings
@@ -20,11 +21,19 @@ def cost_usd(model: str, input_tokens: int, output_tokens: int) -> float:
     return (input_tokens * inp + output_tokens * out) / 1_000_000
 
 
+OnDelta = Callable[[str], Awaitable[None]]
+
+
 class Provider(Protocol):
     name: str
     model: str
 
-    async def chat(self, messages: list[Message], tools: list[ToolSpec]) -> LLMResponse: ...
+    async def chat(
+        self,
+        messages: list[Message],
+        tools: list[ToolSpec],
+        on_delta: OnDelta | None = None,
+    ) -> LLMResponse: ...
 
 
 class OpenAIProvider:
@@ -47,7 +56,12 @@ class OpenAIProvider:
             )
         return self._client
 
-    async def chat(self, messages: list[Message], tools: list[ToolSpec]) -> LLMResponse:
+    async def chat(
+        self,
+        messages: list[Message],
+        tools: list[ToolSpec],
+        on_delta: OnDelta | None = None,
+    ) -> LLMResponse:
         payload_messages: list[dict[str, Any]] = []
         for m in messages:
             entry: dict[str, Any] = {"role": m.role, "content": m.content}
@@ -77,29 +91,57 @@ class OpenAIProvider:
         ]
 
         try:
-            resp = await self._get_client().chat.completions.create(
+            stream = await self._get_client().chat.completions.create(
                 model=self.model,
                 messages=payload_messages,
                 tools=payload_tools or None,
+                stream=True,
+                stream_options={"include_usage": True},
             )
+            content_parts: list[str] = []
+            # Streaming tool calls arrive as fragments keyed by index.
+            tool_frags: dict[int, dict[str, str]] = {}
+            input_tokens = output_tokens = 0
+            async for chunk in stream:
+                if chunk.usage is not None:
+                    input_tokens = chunk.usage.prompt_tokens
+                    output_tokens = chunk.usage.completion_tokens
+                if not chunk.choices:
+                    continue
+                delta = chunk.choices[0].delta
+                if delta is None:
+                    continue
+                if delta.content:
+                    content_parts.append(delta.content)
+                    if on_delta is not None:
+                        await on_delta(delta.content)
+                for tc in delta.tool_calls or []:
+                    frag = tool_frags.setdefault(tc.index, {"id": "", "name": "", "args": ""})
+                    if tc.id:
+                        frag["id"] = tc.id
+                    if tc.function is not None:
+                        if tc.function.name:
+                            frag["name"] += tc.function.name
+                        if tc.function.arguments:
+                            frag["args"] += tc.function.arguments
         except Exception as exc:
             raise LLMError(f"openai: {exc}") from exc
 
-        choice = resp.choices[0].message
         tool_calls = [
             ToolCall(
-                id=tc.id,
-                name=tc.function.name,
-                arguments=json.loads(tc.function.arguments or "{}"),
+                id=frag["id"] or f"call_{idx}",
+                name=frag["name"],
+                arguments=json.loads(frag["args"] or "{}"),
             )
-            for tc in (choice.tool_calls or [])
+            for idx, frag in sorted(tool_frags.items())
         ]
-        usage = resp.usage
         return LLMResponse(
-            message=Message(role="assistant", content=choice.content or "", tool_calls=tool_calls),
+            message=Message(
+                role="assistant", content="".join(content_parts), tool_calls=tool_calls
+            ),
             model=self.model,
-            input_tokens=usage.prompt_tokens if usage else 0,
-            output_tokens=usage.completion_tokens if usage else 0,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
         )
 
 
@@ -118,7 +160,12 @@ class GeminiProvider:
             self._client = genai.Client(api_key=settings.google_api_key)
         return self._client
 
-    async def chat(self, messages: list[Message], tools: list[ToolSpec]) -> LLMResponse:
+    async def chat(
+        self,
+        messages: list[Message],
+        tools: list[ToolSpec],
+        on_delta: OnDelta | None = None,  # Gemini streaming lands later; param for protocol parity
+    ) -> LLMResponse:
         from google.genai import types as gt
 
         system_text = "\n".join(m.content for m in messages if m.role == "system")

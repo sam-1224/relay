@@ -122,6 +122,7 @@ export async function streamTask(
     onStep: (step: StepEventData) => void;
     onComplete: (result: TaskComplete) => void;
     onError: (message: string) => void;
+    onDelta?: (text: string) => void;
   },
   lastEventId?: string,
   signal?: AbortSignal,
@@ -163,6 +164,8 @@ export async function streamTask(
     try {
       if (type === "task_complete") {
         handlers.onComplete(JSON.parse(data) as TaskComplete);
+      } else if (type === "answer_delta") {
+        handlers.onDelta?.((JSON.parse(data) as { text: string }).text);
       } else if (type && type !== "ping") {
         handlers.onStep(JSON.parse(data) as StepEventData);
       }

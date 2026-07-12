@@ -105,9 +105,5 @@ async def list_models(
     available = await get_available_models()
     return {
         "default": "auto",
-        "models": [
-            {"id": m, "vendor": vendor}
-            for vendor, ids in available.items()
-            for m in ids
-        ],
+        "models": [{"id": m, "vendor": vendor} for vendor, ids in available.items() for m in ids],
     }
