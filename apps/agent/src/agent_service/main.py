@@ -18,6 +18,23 @@ from agent_service.core.middleware import RequestIdMiddleware
 from agent_service.core.problems import register_problem_handlers
 
 KEEPALIVE_INTERVAL_S = 60.0
+MCP_REFRESH_INTERVAL_S = 60.0
+
+
+async def _mcp_refresh_loop() -> None:
+    """Re-probe MCP servers on a timer so health self-corrects without a task.
+
+    A cold boot can mark web-search/github down (first `uv` venv build exceeds
+    the discovery timeout); without this loop the degraded banner would show
+    stale until the user runs a task."""
+    from agent_service.mcp_registry import get_registry
+
+    while True:
+        await asyncio.sleep(MCP_REFRESH_INTERVAL_S)
+        try:
+            await get_registry().refresh()
+        except Exception:
+            pass  # /v1/status reflects it; next tick retries
 
 
 async def _keepalive() -> None:
@@ -55,8 +72,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     keepalive_task = asyncio.create_task(_keepalive())
     retry_task = asyncio.create_task(retry_worker_loop())  # F2
+    mcp_refresh_task = asyncio.create_task(_mcp_refresh_loop())
     yield
-    for task in (keepalive_task, retry_task):
+    for task in (keepalive_task, retry_task, mcp_refresh_task):
         task.cancel()
         with suppress(asyncio.CancelledError):
             await task

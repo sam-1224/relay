@@ -134,7 +134,9 @@ class MCPRegistry:
                 logger.info("mcp_server_skipped_unconfigured", server=config.name)
                 continue
             try:
-                tools = await asyncio.wait_for(self._list_tools(config), timeout=15.0)
+                # 45 s: a one-time cold `uv` venv build for a server can exceed
+                # 15 s and falsely mark it down on first boot.
+                tools = await asyncio.wait_for(self._list_tools(config), timeout=45.0)
                 for spec in tools:
                     self.tools[spec.name] = DiscoveredTool(server=config.name, spec=spec)
                 self.health[config.name] = True

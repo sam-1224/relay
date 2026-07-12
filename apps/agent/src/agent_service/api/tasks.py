@@ -165,8 +165,10 @@ async def _run_task(
                 task.status = "running"
                 await session.commit()
 
+            # Registry health is kept current by the background refresh loop
+            # (main._mcp_refresh_loop) — no per-task refresh, which used to
+            # spawn 3 MCP subprocess probes and delay the first streamed token.
             registry = get_registry()
-            await registry.refresh()
 
             # Conversation context: prior completed turns, oldest first, so
             # follow-ups like "refine it" resolve. Scoped to the thread when
