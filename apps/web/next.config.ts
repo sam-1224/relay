@@ -1,6 +1,18 @@
 import type { NextConfig } from "next";
 
-// Security headers per spec §10 (CSP kept report-only-friendly for Clerk assets)
+const isDev = process.env.NODE_ENV !== "production";
+
+// Clerk needs its Frontend API reachable via script/connect/img AND frame
+// (hidden iframe for session-cookie sync — without frame-src the sign-in
+// component hangs blank and sessions can't be restored on reload).
+const clerk = "https://*.clerk.accounts.dev";
+const clerkImg = "https://img.clerk.com";
+const turnstile = "https://challenges.cloudflare.com";
+
+// Dev also needs the HMR websocket and the local agent service.
+const devConnect = isDev ? " ws://localhost:3000 http://localhost:8000" : "";
+
+// Security headers per spec §10.
 const securityHeaders = [
   {
     key: "Strict-Transport-Security",
@@ -13,12 +25,12 @@ const securityHeaders = [
     key: "Content-Security-Policy",
     value: [
       "default-src 'self'",
-      "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://*.clerk.accounts.dev https://challenges.cloudflare.com",
+      `script-src 'self' 'unsafe-inline' 'unsafe-eval' ${clerk} ${turnstile}`,
       "style-src 'self' 'unsafe-inline'",
-      "img-src 'self' data: https://img.clerk.com",
+      `img-src 'self' data: blob: ${clerkImg} ${clerk}`,
       "font-src 'self' data:",
-      "connect-src 'self' https://*.clerk.accounts.dev http://localhost:8000",
-      "frame-src https://challenges.cloudflare.com",
+      `connect-src 'self' ${clerk} ${clerkImg} https://clerk-telemetry.com${devConnect}`,
+      `frame-src 'self' ${clerk} ${turnstile}`,
       "worker-src 'self' blob:",
     ].join("; "),
   },
