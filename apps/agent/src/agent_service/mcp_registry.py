@@ -51,10 +51,18 @@ class MCPServerConfig:
         return StdioServerParameters(command=self.command, args=self.args, env=env)
 
 
+def _mcp_root() -> Path:
+    # In the container the servers are bundled at a fixed path (MCP_SERVERS_DIR);
+    # locally they live at <repo>/mcp-servers.
+    configured = get_settings().mcp_servers_dir
+    return Path(configured) if configured else REPO_ROOT / "mcp-servers"
+
+
 def default_server_configs() -> list[MCPServerConfig]:
-    web_search_dir = REPO_ROOT / "mcp-servers" / "web-search"
-    docs_dir = REPO_ROOT / "mcp-servers" / "docs"
-    github_dir = REPO_ROOT / "mcp-servers" / "github"
+    root = _mcp_root()
+    web_search_dir = root / "web-search"
+    docs_dir = root / "docs"
+    github_dir = root / "github"
     return [
         MCPServerConfig(
             name="github",

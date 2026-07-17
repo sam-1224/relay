@@ -27,6 +27,10 @@ class Settings(BaseSettings):
     openai_api_key: str = ""
     google_api_key: str = ""
     tavily_api_key: str = ""
+
+    # Where the bundled MCP servers live (set in the Docker image); empty →
+    # resolve to <repo>/mcp-servers for local dev.
+    mcp_servers_dir: str = ""
     github_token: str = ""
 
     # Agent loop caps (spec §4/F8)

@@ -1,0 +1,10 @@
+# Railway reads this from the repo root automatically.
+# Build context = repo root so the agent image can bundle mcp-servers/.
+[build]
+builder = "dockerfile"
+dockerfilePath = "apps/agent/Dockerfile"
+
+[deploy]
+healthcheckPath = "/readyz"
+healthcheckTimeout = 60
+restartPolicyType = "on_failure"

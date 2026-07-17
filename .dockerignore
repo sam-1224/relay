@@ -1,0 +1,23 @@
+# Build context is the repo root (agent image bundles mcp-servers/).
+# Keep it lean — never ship deps, builds, or secrets.
+**/node_modules
+**/.venv
+**/.next
+**/.turbo
+**/dist
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+**/.ruff_cache
+**/.mypy_cache
+.git
+.github
+**/.env
+**/.env.local
+!**/.env.example
+apps/web
+packages
+evals
+docs
+infra/k6
+*.md
