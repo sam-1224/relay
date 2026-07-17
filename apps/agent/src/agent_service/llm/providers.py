@@ -8,16 +8,52 @@ from typing import Any, Protocol
 from agent_service.config import get_settings
 from agent_service.llm.types import LLMError, LLMResponse, Message, ToolCall, ToolSpec
 
-# Cost per 1M tokens (input, output) — used for cost_usd tracking (G5).
+# Cost per 1M tokens (input, output) USD — for cost_usd tracking (G5).
 MODEL_COSTS: dict[str, tuple[float, float]] = {
     "gpt-4o-mini": (0.15, 0.60),
     "gpt-4o": (2.50, 10.00),
+    "gpt-4-turbo": (10.00, 30.00),
+    "gpt-4.1": (2.00, 8.00),
+    "gpt-4.1-mini": (0.40, 1.60),
+    "gpt-4.1-nano": (0.10, 0.40),
+    "gpt-5": (1.25, 10.00),
+    "gpt-5-mini": (0.25, 2.00),
+    "gpt-5-nano": (0.05, 0.40),
+    "gpt-5-chat-latest": (1.25, 10.00),
+    "o1": (15.00, 60.00),
+    "o3": (2.00, 8.00),
+    "o4-mini": (1.10, 4.40),
     "gemini-2.5-flash": (0.15, 0.60),
+    "gemini-2.5-pro": (1.25, 10.00),
 }
+
+# Rough family defaults so unknown/new snapshots still estimate cost instead
+# of logging $0 (which silently understates spend on the usage dashboard).
+_FAMILY_FALLBACK: tuple[tuple[str, tuple[float, float]], ...] = (
+    ("nano", (0.10, 0.40)),
+    ("mini", (0.40, 1.60)),
+    ("gpt-5", (1.25, 10.00)),
+    ("gpt-4.1", (2.00, 8.00)),
+    ("gpt-4o", (2.50, 10.00)),
+    ("gpt-4", (10.00, 30.00)),
+    ("gemini", (0.30, 1.20)),
+    ("o1", (15.00, 60.00)),
+    ("o3", (2.00, 8.00)),
+    ("o4", (1.10, 4.40)),
+)
+
+
+def _rate(model: str) -> tuple[float, float]:
+    if model in MODEL_COSTS:
+        return MODEL_COSTS[model]
+    for needle, rate in _FAMILY_FALLBACK:
+        if needle in model:
+            return rate
+    return (0.0, 0.0)
 
 
 def cost_usd(model: str, input_tokens: int, output_tokens: int) -> float:
-    inp, out = MODEL_COSTS.get(model, (0.0, 0.0))
+    inp, out = _rate(model)
     return (input_tokens * inp + output_tokens * out) / 1_000_000
 
 
@@ -164,7 +200,7 @@ class GeminiProvider:
         self,
         messages: list[Message],
         tools: list[ToolSpec],
-        on_delta: OnDelta | None = None,  # Gemini streaming lands later; param for protocol parity
+        on_delta: OnDelta | None = None,
     ) -> LLMResponse:
         from google.genai import types as gt
 
@@ -214,37 +250,62 @@ class GeminiProvider:
             else None
         )
 
-        try:
-            resp = await self._get_client().aio.models.generate_content(
-                model=self.model,
-                contents=contents,
-                config=gt.GenerateContentConfig(
-                    system_instruction=system_text or None, tools=gemini_tools
-                ),
-            )
-        except Exception as exc:
-            raise LLMError(f"gemini: {exc}") from exc
+        config = gt.GenerateContentConfig(
+            system_instruction=system_text or None, tools=gemini_tools
+        )
+        client = self._get_client()
 
         tool_calls: list[ToolCall] = []
         text_parts: list[str] = []
-        candidate = resp.candidates[0] if resp.candidates else None
-        if candidate and candidate.content and candidate.content.parts:
-            for part in candidate.content.parts:
-                if part.function_call:
-                    tool_calls.append(
-                        ToolCall(
-                            id=f"{part.function_call.name}:{uuid.uuid4().hex[:8]}",
-                            name=part.function_call.name or "",
-                            arguments=dict(part.function_call.args or {}),
-                        )
-                    )
-                elif part.text:
-                    text_parts.append(part.text)
+        input_tokens = output_tokens = 0
 
-        usage = resp.usage_metadata
+        def _consume_parts(candidate: Any) -> str:
+            """Collect tool calls + return this chunk's text delta."""
+            delta = ""
+            if candidate and candidate.content and candidate.content.parts:
+                for part in candidate.content.parts:
+                    if part.function_call:
+                        tool_calls.append(
+                            ToolCall(
+                                id=f"{part.function_call.name}:{uuid.uuid4().hex[:8]}",
+                                name=part.function_call.name or "",
+                                arguments=dict(part.function_call.args or {}),
+                            )
+                        )
+                    elif part.text:
+                        delta += part.text
+            return delta
+
+        try:
+            if on_delta is not None:
+                stream = await client.aio.models.generate_content_stream(
+                    model=self.model, contents=contents, config=config
+                )
+                async for chunk in stream:
+                    candidate = chunk.candidates[0] if chunk.candidates else None
+                    delta = _consume_parts(candidate)
+                    if delta:
+                        text_parts.append(delta)
+                        await on_delta(delta)
+                    if chunk.usage_metadata is not None:
+                        input_tokens = chunk.usage_metadata.prompt_token_count or 0
+                        output_tokens = chunk.usage_metadata.candidates_token_count or 0
+            else:
+                resp = await client.aio.models.generate_content(
+                    model=self.model, contents=contents, config=config
+                )
+                candidate = resp.candidates[0] if resp.candidates else None
+                text_parts.append(_consume_parts(candidate))
+                usage = resp.usage_metadata
+                if usage:
+                    input_tokens = usage.prompt_token_count or 0
+                    output_tokens = usage.candidates_token_count or 0
+        except Exception as exc:
+            raise LLMError(f"gemini: {exc}") from exc
+
         return LLMResponse(
             message=Message(role="assistant", content="".join(text_parts), tool_calls=tool_calls),
             model=self.model,
-            input_tokens=(usage.prompt_token_count or 0) if usage else 0,
-            output_tokens=(usage.candidates_token_count or 0) if usage else 0,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
         )
