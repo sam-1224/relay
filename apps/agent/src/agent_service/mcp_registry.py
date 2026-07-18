@@ -21,7 +21,19 @@ from agent_service.llm.types import ToolSpec
 
 logger = structlog.get_logger()
 
-REPO_ROOT = Path(__file__).resolve().parents[4]
+
+# Walk up to the dir containing mcp-servers/ (repo root locally). The Docker
+# tree is shallower (/app/src/...) — a fixed parents[4] IndexErrors there; in
+# the container MCP_SERVERS_DIR is set so this fallback is never used anyway.
+def _find_repo_root() -> Path:
+    here = Path(__file__).resolve()
+    for parent in here.parents:
+        if (parent / "mcp-servers").is_dir():
+            return parent
+    return here.parents[-1]
+
+
+REPO_ROOT = _find_repo_root()
 
 
 @dataclass

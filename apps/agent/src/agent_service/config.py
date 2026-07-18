@@ -3,15 +3,23 @@ from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-# apps/agent/src/agent_service/config.py -> repo root is 4 parents up.
-# Resolved by file location, not cwd, so `.env` loads whether commands run
-# from the repo root or from apps/agent.
-_REPO_ROOT_ENV = Path(__file__).resolve().parents[4] / ".env"
+
+def _find_env_file() -> Path | None:
+    """Nearest .env walking up from this file (repo root in local dev).
+
+    In the Docker image the tree is shallower (/app/src/...) and there is no
+    .env at all — config comes from real env vars — so never index a fixed
+    parents[n] (IndexError crashed the container on boot)."""
+    for parent in Path(__file__).resolve().parents:
+        candidate = parent / ".env"
+        if candidate.is_file():
+            return candidate
+    return None
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=_REPO_ROOT_ENV, env_file_encoding="utf-8", extra="ignore"
+        env_file=_find_env_file(), env_file_encoding="utf-8", extra="ignore"
     )
 
     app_name: str = "Relay"
