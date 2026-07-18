@@ -6,5 +6,7 @@ dockerfilePath = "apps/agent/Dockerfile"
 
 [deploy]
 healthcheckPath = "/readyz"
-healthcheckTimeout = 60
+# Startup runs migrations + MCP discovery + may wake a suspended Neon —
+# give the first probe room.
+healthcheckTimeout = 180
 restartPolicyType = "on_failure"

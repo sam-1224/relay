@@ -30,5 +30,10 @@ ENV MCP_SERVERS_DIR=/app/mcp-servers
 
 EXPOSE 8000
 
-# Graceful shutdown: uvicorn handles SIGTERM, finishes in-flight requests (§8)
-CMD ["uv", "run", "uvicorn", "agent_service.main:app", "--host", "0.0.0.0", "--port", "8000", "--timeout-graceful-shutdown", "30"]
+# Shell form so Railway's dynamic $PORT expands (exec form can't; the
+# healthcheck probes $PORT and found nothing on hardcoded 8000).
+# Migrations run first — idempotent, and non-fatal so a cold DB still lets
+# the app boot degraded (F6) instead of crashlooping.
+# Graceful shutdown: uvicorn handles SIGTERM, finishes in-flight requests (§8).
+CMD (uv run alembic upgrade head || echo "migrate failed — continuing") && \
+    uv run uvicorn agent_service.main:app --host 0.0.0.0 --port ${PORT:-8000} --timeout-graceful-shutdown 30
