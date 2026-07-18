@@ -9,8 +9,15 @@ const clerk = "https://*.clerk.accounts.dev";
 const clerkImg = "https://img.clerk.com";
 const turnstile = "https://challenges.cloudflare.com";
 
-// Dev also needs the HMR websocket and the local agent service.
-const devConnect = isDev ? " ws://localhost:3000 http://localhost:8000" : "";
+// The agent service origin MUST be in connect-src or the browser blocks
+// every chat/status fetch before it even hits the network ("Failed to
+// fetch" with no request row in DevTools). Read at build time on Vercel.
+const agentOrigin = (
+  process.env.NEXT_PUBLIC_AGENT_SERVICE_URL ?? "http://localhost:8000"
+).replace(/\/$/, "");
+
+// Dev also needs the HMR websocket.
+const devConnect = isDev ? " ws://localhost:3000" : "";
 
 // Security headers per spec §10.
 const securityHeaders = [
@@ -29,7 +36,7 @@ const securityHeaders = [
       "style-src 'self' 'unsafe-inline'",
       `img-src 'self' data: blob: ${clerkImg} ${clerk}`,
       "font-src 'self' data:",
-      `connect-src 'self' ${clerk} ${clerkImg} https://clerk-telemetry.com${devConnect}`,
+      `connect-src 'self' ${agentOrigin} ${clerk} ${clerkImg} https://clerk-telemetry.com${devConnect}`,
       `frame-src 'self' ${clerk} ${turnstile}`,
       "worker-src 'self' blob:",
     ].join("; "),
