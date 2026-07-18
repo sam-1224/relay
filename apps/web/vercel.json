@@ -1,9 +1,5 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "installCommand": "pnpm install",
-  "buildCommand": "pnpm --filter web build",
-  "outputDirectory": "apps/web/.next",
-  "framework": "nextjs",
   "crons": [
     {
       "path": "/api/cron/keep-warm",
