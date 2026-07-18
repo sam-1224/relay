@@ -90,9 +90,11 @@ def create_app() -> FastAPI:
     )
 
     app.add_middleware(RequestIdMiddleware)
+    # rstrip: browsers send Origin with no trailing slash; a slash in the env
+    # value silently breaks the exact-match CORS check.
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=[settings.app_origin],
+        allow_origins=[settings.app_origin.rstrip("/")],
         allow_credentials=True,
         allow_methods=["GET", "POST"],
         allow_headers=["authorization", "content-type", "x-request-id"],
